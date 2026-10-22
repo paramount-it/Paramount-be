@@ -1,0 +1,173 @@
+import { env } from '../../config/env.js';
+import { logger } from '../../config/logger.js';
+import { ApiError } from '../../core/http/ApiError.js';
+import { cached, invalidateTags } from '../../core/cache/cache.js';
+import { escapeRegex } from '../../core/http/zod.js';
+import { nextCode } from '../../core/db/counter.js';
+import type { Ctx } from '../../core/crud/register.js';
+import { recordAudit } from '../audit/audit.service.js';
+import { notify } from '../notifications/notification.service.js';
+import { loadSnapshot } from '../../seed/snapshot.js';
+import { nowIst } from '../hr/time.js';
+import { CMS_SECTIONS, ContentVersion, Enquiry, SiteContent } from './cms.model.js';
+
+type Content = Record<string, unknown>;
+const HISTORY_LIMIT = 50;
+export const PUBLIC_TAG = 'public-content';
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+export const changedSections = (a: Content, b: Content) => Object.keys(CMS_SECTIONS).filter((k) => JSON.stringify(a?.[k]) !== JSON.stringify(b?.[k]));
+
+/** Rejects script URLs and oversized strings anywhere in the content tree. */
+export function assertSafeContent(v: unknown, path = 'content', depth = 0): void {
+  if (depth > 12) throw ApiError.validation([{ path, message: 'Content is nested too deeply' }]);
+  if (typeof v === 'string') {
+    if (v.length > 200_000) throw ApiError.validation([{ path, message: 'Text is too long' }]);
+    if (/^\s*(javascript|vbscript|data:text\/html)/i.test(v)) throw ApiError.validation([{ path, message: 'Unsafe URL' }]);
+    return;
+  }
+  if (Array.isArray(v)) {
+    if (v.length > 500) throw ApiError.validation([{ path, message: 'Too many items' }]);
+    v.forEach((x, i) => assertSafeContent(x, `${path}.${i}`, depth + 1));
+    return;
+  }
+  if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) assertSafeContent(x, `${path}.${k}`, depth + 1);
+}
+
+export async function ensureContent() {
+  const doc = await SiteContent.findById('main');
+  if (doc) return doc;
+  const defaults = clone(loadSnapshot().cms);
+  try {
+    return await SiteContent.create({ _id: 'main', draft: defaults, published: defaults, version: 1, publishedAt: new Date() });
+  } catch {
+    return (await SiteContent.findById('main'))!;
+  }
+}
+
+export async function getCms() {
+  const doc = await ensureContent();
+  const o = doc.toObject();
+  return {
+    draft: o.draft, published: o.published, version: o.version, rev: o.rev,
+    draftSavedAt: o.draftSavedAt, draftSavedBy: o.draftSavedBy, publishedAt: o.publishedAt, publishedBy: o.publishedBy,
+    unpublished: changedSections(o.draft, o.published),
+  };
+}
+
+export async function saveDraft(content: Content, rev: number | undefined, ctx: Ctx) {
+  assertSafeContent(content);
+  const doc = await ensureContent();
+  if (rev !== undefined && rev !== doc.get('rev')) throw ApiError.conflict('Someone else saved the website content meanwhile — reload and try again');
+  const merged = { ...doc.draft, ...content };
+  const sections = changedSections(doc.draft, merged);
+  if (!sections.length) return getCms();
+  doc.draft = merged;
+  doc.draftSavedAt = new Date();
+  doc.draftSavedBy = ctx.user?.name;
+  doc.markModified('draft');
+  await doc.save();
+  await recordAudit({ user: ctx.user, module: 'website', action: 'Saved website draft', entity: 'site_content', detail: sections.map((s) => CMS_SECTIONS[s]).join(', '), ip: ctx.ip, requestId: ctx.requestId });
+  return getCms();
+}
+
+async function revalidateWebsite(sections: string[]) {
+  if (!env.WEBSITE_REVALIDATE_URL || !env.REVALIDATE_SECRET) return;
+  try {
+    const res = await fetch(env.WEBSITE_REVALIDATE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-revalidate-secret': env.REVALIDATE_SECRET },
+      body: JSON.stringify({ tag: PUBLIC_TAG, sections }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) logger.warn({ status: res.status }, 'Website revalidation failed');
+  } catch (err) {
+    logger.warn({ err }, 'Website revalidation unreachable');
+  }
+}
+
+export async function publish(note: string | undefined, ctx: Ctx) {
+  const doc = await ensureContent();
+  const sections = changedSections(doc.published, doc.draft);
+  if (!sections.length) throw ApiError.badRequest('There are no unpublished changes');
+  const version = doc.version + 1;
+  await ContentVersion.create({ version: doc.version, content: doc.published, sections: [], note: 'Previous live version', by: doc.publishedBy, at: doc.publishedAt }).catch(() => undefined);
+  doc.published = clone(doc.draft);
+  doc.version = version;
+  doc.publishedAt = new Date();
+  doc.publishedBy = ctx.user?.name;
+  doc.markModified('published');
+  await doc.save();
+  await ContentVersion.updateOne({ version }, { $set: { content: doc.published, sections, note, by: ctx.user?.name, at: doc.publishedAt } }, { upsert: true });
+  const stale = await ContentVersion.find({}, { version: 1 }).sort({ version: -1 }).skip(HISTORY_LIMIT).lean();
+  if (stale.length) await ContentVersion.deleteMany({ version: { $in: stale.map((s) => s.version) } });
+  await invalidateTags(PUBLIC_TAG);
+  void revalidateWebsite(sections);
+  await recordAudit({ user: ctx.user, module: 'website', action: 'Published website', entity: `v${version}`, detail: sections.map((s) => CMS_SECTIONS[s]).join(', '), ip: ctx.ip, requestId: ctx.requestId });
+  return getCms();
+}
+
+export async function listVersions() {
+  return ContentVersion.find({}, { content: 0, _id: 0 }).sort({ version: -1 }).limit(HISTORY_LIMIT).lean();
+}
+
+export async function restoreVersion(version: number, ctx: Ctx) {
+  const v = await ContentVersion.findOne({ version }).lean();
+  if (!v) throw ApiError.notFound('Version not found');
+  return saveDraft(v.content as Content, undefined, ctx);
+}
+
+export async function resetDraft(ctx: Ctx) {
+  const doc = await ensureContent();
+  doc.draft = clone(loadSnapshot().cms);
+  doc.draftSavedAt = new Date();
+  doc.draftSavedBy = ctx.user?.name;
+  doc.markModified('draft');
+  await doc.save();
+  await recordAudit({ user: ctx.user, module: 'website', action: 'Reset website draft to defaults', entity: 'site_content', ip: ctx.ip, requestId: ctx.requestId });
+  return getCms();
+}
+
+export const publicContent = () =>
+  cached(`public:content`, 300, async () => {
+    const doc = await ensureContent();
+    return { version: doc.version, publishedAt: doc.publishedAt, content: doc.published as Content };
+  }, [PUBLIC_TAG]);
+
+// ---------------------------------------------------------------- enquiries
+export interface EnquiryInput {
+  name: string;
+  company?: string;
+  email: string;
+  phone: string;
+  projectType?: string;
+  location?: string;
+  requirement?: string;
+  message?: string;
+}
+
+export async function submitEnquiry(input: EnquiryInput, meta: { ip?: string; userAgent?: string }) {
+  const dupe = await Enquiry.exists({ email: input.email, message: input.message ?? '', createdAt: { $gt: new Date(Date.now() - 10 * 60_000) } });
+  if (dupe) return { received: true };
+  const e = await Enquiry.create({ ...input, code: await nextCode('ENQ', undefined, 2), date: nowIst().date, status: 'New', ip: meta.ip, userAgent: meta.userAgent?.slice(0, 300) });
+  await notify({ title: 'New website enquiry', message: `${e.name}${e.company ? ` · ${e.company}` : ''} — ${e.projectType ?? 'General'}`, category: 'Website', link: '/website', roles: ['super_admin', 'marketing'] });
+  return { received: true, reference: e.code };
+}
+
+export async function listEnquiries(q: { page: number; limit: number; status?: string; q?: string }) {
+  const f: Record<string, unknown> = { deletedAt: null };
+  if (q.status) f.status = q.status;
+  if (q.q) f.$or = ['name', 'company', 'email', 'phone', 'location', 'code'].map((k) => ({ [k]: { $regex: escapeRegex(q.q!), $options: 'i' } }));
+  const [items, total] = await Promise.all([
+    Enquiry.find(f).select('-ip -userAgent').sort({ date: -1, createdAt: -1 }).skip((q.page - 1) * q.limit).limit(q.limit),
+    Enquiry.countDocuments(f),
+  ]);
+  return { items: items.map((d) => d.toJSON()), total };
+}
+
+export async function updateEnquiry(code: string, patch: { status?: string; notes?: string }, ctx: Ctx) {
+  const e = await Enquiry.findOneAndUpdate({ code, deletedAt: null }, { $set: { ...patch, updatedBy: ctx.user?.id } }, { new: true, runValidators: true });
+  if (!e) throw ApiError.notFound('Enquiry not found');
+  await recordAudit({ user: ctx.user, module: 'website', action: 'Updated enquiry', entity: code, detail: patch.status, ip: ctx.ip, requestId: ctx.requestId });
+  return e.toJSON();
+}

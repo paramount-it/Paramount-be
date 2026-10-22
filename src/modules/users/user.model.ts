@@ -1,0 +1,54 @@
+import mongoose from 'mongoose';
+import { basePlugin } from '../../core/db/basePlugin.js';
+
+export interface UserDoc {
+  code: string;
+  email: string;
+  name: string;
+  passwordHash: string;
+  role: string;
+  employeeId?: string;
+  employeeName?: string;
+  sites: string[];
+  status: 'Active' | 'Disabled';
+  tokenVersion: number;
+  failedLogins: number;
+  lockUntil?: Date | null;
+  mustChangePassword: boolean;
+  passwordChangedAt?: Date;
+  lastLoginAt?: Date;
+  lastLoginIp?: string;
+  deletedAt?: Date | null;
+  createdBy?: string;
+  updatedBy?: string;
+}
+
+const userSchema = new mongoose.Schema<UserDoc>({
+  email: { type: String, required: true, lowercase: true, trim: true },
+  name: { type: String, required: true, trim: true, maxlength: 120 },
+  passwordHash: { type: String, required: true, select: false },
+  role: { type: String, required: true, index: true },
+  employeeId: { type: String, index: true },
+  employeeName: String,
+  sites: { type: [String], default: [] },
+  status: { type: String, enum: ['Active', 'Disabled'], default: 'Active' },
+  tokenVersion: { type: Number, default: 0 },
+  failedLogins: { type: Number, default: 0 },
+  lockUntil: { type: Date, default: null },
+  mustChangePassword: { type: Boolean, default: true },
+  passwordChangedAt: Date,
+  lastLoginAt: Date,
+  lastLoginIp: String,
+});
+userSchema.plugin(basePlugin);
+userSchema.index({ email: 1 }, { unique: true });
+userSchema.set('toJSON', {
+  versionKey: false,
+  transform: (_d, ret: any) => {
+    ret.id = ret.code;
+    for (const k of ['_id', 'code', 'passwordHash', 'tokenVersion', 'failedLogins', 'deletedAt']) delete ret[k];
+    return ret;
+  },
+});
+
+export const User = mongoose.model<UserDoc>('User', userSchema, 'users');
