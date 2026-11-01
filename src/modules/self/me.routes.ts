@@ -10,15 +10,22 @@ import { SUPER_ADMIN } from '../rbac/rbac.service.js';
 import { attendanceMonth, claimsOf } from '../hr/employees/employee.history.js';
 import { employeeOfUser, presentEmployee, salaryPreview } from '../hr/employees/employee.service.js';
 import { balanceSummary } from '../hr/leave/leave.register.js';
-import { datesWithPings, pingsOn, recordPings } from '../hr/location/location.service.js';
-import { WORK_MODES } from '../hr/punches/punch.model.js';
+import { env } from '../../config/env.js';
+import { pingsOn, recordPings } from '../hr/location/location.service.js';
+import { locationDay, trackedDates } from '../hr/location/location.day.js';
+import { LOCATION_ERRORS, Punch, WORK_MODES } from '../hr/punches/punch.model.js';
+import { nowIst } from '../hr/time.js';
 import * as punches from '../hr/punches/punch.service.js';
 import { myPayslips } from '../hr/payroll/payroll.service.js';
 
 /** Self-service endpoints for the signed-in employee. No module permission needed — always scoped to "me". */
 export const meRouter = Router();
 
-const geo = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracy: z.number().min(0).max(100000).optional() });
+const geo = z.object({
+  lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracy: z.number().min(0).max(100000).optional(),
+  /** The app reports Android's "mock location" flag; such punches are flagged for HR. */
+  mocked: z.boolean().optional(),
+});
 
 async function myEmployee(req: Parameters<typeof ctxOf>[0]) {
   const emp = await employeeOfUser(ctxOf(req));
@@ -35,11 +42,13 @@ meRouter.get('/punch/today', async (req, res) => {
   ok(res, await punches.today(ctxOf(req)));
 });
 
-meRouter.post('/punch/in', rateLimit({ name: 'punch', windowSec: 60, max: 10, key: (r) => r.user!.id }), validate({ body: z.object({ mode: z.enum(WORK_MODES), location: geo.optional() }) }), async (req, res) => {
+const punchLocation = { location: geo.optional(), locationError: z.enum(LOCATION_ERRORS).optional() };
+
+meRouter.post('/punch/in', rateLimit({ name: 'punch', windowSec: 60, max: 10, key: (r) => r.user!.id }), validate({ body: z.object({ mode: z.enum(WORK_MODES), ...punchLocation }) }), async (req, res) => {
   ok(res, await punches.punchIn(req.body, ctxOf(req)));
 });
 
-meRouter.post('/punch/out', rateLimit({ name: 'punch', windowSec: 60, max: 10, key: (r) => r.user!.id }), validate({ body: z.object({ location: geo.optional() }) }), async (req, res) => {
+meRouter.post('/punch/out', rateLimit({ name: 'punch', windowSec: 60, max: 10, key: (r) => r.user!.id }), validate({ body: z.object(punchLocation) }), async (req, res) => {
   ok(res, await punches.punchOut(req.body, ctxOf(req)));
 });
 
@@ -74,13 +83,37 @@ meRouter.get('/location', validate({ query: z.object({ date: zDate }) }), async 
 
 meRouter.get('/location/dates', validate({ query: z.object({ from: zDate, to: zDate }) }), async (req, res) => {
   const emp = await myEmployee(req);
-  ok(res, await datesWithPings(emp.code, req.valid.query.from, req.valid.query.to));
+  ok(res, await trackedDates(emp.code, req.valid.query.from, req.valid.query.to));
+});
+
+meRouter.get('/location/day', validate({ query: z.object({ date: zDate }) }), async (req, res) => {
+  ok(res, await locationDay(await myEmployee(req), req.valid.query.date));
+});
+
+/** What the app's background tracker should do right now (poll on app start, resume and after punch in/out). */
+meRouter.get('/location/config', async (req, res) => {
+  const emp = await myEmployee(req);
+  const { date } = nowIst();
+  const punch = await Punch.findOne({ employeeId: emp.code, date }, { in: 1, out: 1 }).lean();
+  const punchedIn = Boolean(punch?.in && !punch.out);
+  ok(res, {
+    date, tracking: Boolean(emp.locationTracking), punchedIn,
+    shouldTrack: Boolean(emp.locationTracking) && punchedIn,
+    intervalSec: env.LOCATION_INTERVAL_SEC, maxBatch: 50, maxAgeHours: 24,
+  });
+});
+
+const pingBody = geo.extend({
+  at: z.string().datetime({ offset: true }).optional(),
+  speed: z.number().min(0).max(100).optional(),
+  battery: z.number().min(0).max(100).optional(),
+  source: z.enum(['app', 'web']).optional(),
 });
 
 meRouter.post(
   '/location',
   rateLimit({ name: 'loc', windowSec: 60, max: 30, key: (r) => r.user!.id }),
-  validate({ body: z.object({ pings: z.array(geo.extend({ at: z.string().datetime().optional() })).min(1).max(50) }) }),
+  validate({ body: z.object({ pings: z.array(pingBody).min(1).max(50) }) }),
   async (req, res) => {
     ok(res, await recordPings(req.body.pings, ctxOf(req)));
   },

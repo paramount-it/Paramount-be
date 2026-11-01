@@ -4,13 +4,15 @@ import type { FieldDef, RegisterMeta } from '../../../core/crud/fields.js';
 export const receivingMeta: RegisterMeta = {"module":"receiving","path":"/receiving","prefix":"GRN","title":"Receiving / Issue","dateKey":"date"};
 
 export const receivingFields: FieldDef[] = [
-  {"key":"type","label":"Type","type":"select","required":true,"options":["Inward","Issue","Transfer","Return"]},
-  {"key":"reference","label":"Reference (PO / DPR)","type":"text"},
-  {"key":"site","label":"Site","type":"select","ref":"SITE_SHORT"},
+  {"key":"type","label":"Type","type":"select","required":true,"options":["Inward","Issue","Transfer","Return to Store","Return to Vendor"]},
+  {"key":"date","label":"Date","type":"date","required":true},
+  {"key":"site","label":"Site","type":"select","required":true,"ref":"SITE_SHORT"},
+  {"key":"toSite","label":"To Site","type":"select","ref":"SITE_SHORT"},
   {"key":"material","label":"Material","type":"select","required":true,"ref":"MATERIAL_NAMES"},
-  {"key":"quantity","label":"Quantity","type":"number"},
+  {"key":"quantity","label":"Quantity","type":"number","required":true},
+  {"key":"unit","label":"Unit","type":"select","options":["Bag","MT","Cum","Sqm","Rmt","Nos","Ltr"]},
+  {"key":"reference","label":"Reference (PO / DPR)","type":"text"},
   {"key":"checkedBy","label":"Checked / Approved By","type":"text"},
-  {"key":"date","label":"Date","type":"date"},
   {"key":"remarks","label":"Remarks","type":"textarea"},
   {"key":"status","label":"Status","type":"select","default":"Pending","options":["Pending","Approved","Rejected"]},
 ];

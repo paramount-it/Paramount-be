@@ -88,6 +88,209 @@ describe('drawing recipient', () => {
   });
 });
 
+describe('named contractor attendance', () => {
+  it('stores contractor workers by name and keeps typed counts off named gangs', async () => {
+    const { token } = await loginAs('super_admin');
+    const date = '2026-10-21';
+    const worker = await api(token).post('/erp/labour-register', {
+      name: 'Named Test Worker', contractor: 'Kaveri Electricals', skill: 'Electrician', site: 'Max Hospital — Main Site',
+      payType: 'Daily Wage', dailyWage: 700, joiningDate: '2026-10-01',
+    });
+    expect(worker.status).toBe(201);
+    const id = worker.body.data.id;
+
+    expect((await api(token).put(`/erp/labour/attendance/${date}`, { paramount: { [id]: 'Present' } })).status).toBe(200);
+    const marks = await api(token).get(`/erp/labour/attendance?from=${date}&to=${date}&workerId=${id}`);
+    expect(marks.body.data).toEqual([{ date, workerId: id, status: 'Present' }]);
+
+    const gang = await api(token).post('/erp/manpower', {
+      date, site: 'Max Hospital — Main Site', contractor: 'Kaveri Electricals', deployed: 1, present: 1, countedFrom: 'Named workers',
+    });
+    expect(gang.status).toBe(201);
+    expect((await api(token).put(`/erp/labour/attendance/${date}`, { gangs: { [gang.body.data.id]: 4 } })).status).toBe(400);
+  });
+});
+
+describe('material lookups', () => {
+  it('lists Material Master rows with unit and rate for purchase forms', async () => {
+    const { token } = await loginAs('super_admin');
+    const name = `Lookup Test Cement ${Date.now()}`;
+    expect((await api(token).post('/erp/materials', { name, category: 'Cement', unit: 'Bag', rate: 410 })).status).toBe(201);
+    const res = await api(token).get('/erp/lookups');
+    expect(res.status).toBe(200);
+    expect(res.body.data.MATERIAL_NAMES).toContain(name);
+    expect(res.body.data.materials).toContainEqual(expect.objectContaining({ name, unit: 'Bag', rate: 410 }));
+  });
+});
+
+describe('stock ledger', () => {
+  it('moves Site Stock from approved movements and closes the purchase order', async () => {
+    const { token } = await loginAs('super_admin');
+    const material = `Ledger Test Sand ${Date.now()}`;
+    const [siteA, siteB] = ['Ledger Site A', 'Ledger Site B'];
+    expect((await api(token).post('/erp/materials', { name: material, category: 'Aggregates', unit: 'Cum', rate: 2000, minStock: 10 })).status).toBe(201);
+    const po = await api(token).post('/erp/purchase', { type: 'Order', date: '2026-10-01', material, quantity: 40, unit: 'Cum', status: 'Approved' });
+    expect(po.status).toBe(201);
+    const stock = async (site: string) =>
+      (await api(token).get(`/erp/inventory?limit=50&q=${encodeURIComponent(material)}`)).body.data.find((r: { site: string }) => r.site === site);
+    const move = (body: object) => api(token).post('/erp/receiving', { date: '2026-10-02', material, ...body });
+
+    const pending = await move({ type: 'Inward', site: siteA, quantity: 40, reference: po.body.data.id, status: 'Pending' });
+    expect(pending.status).toBe(201);
+    expect(await stock(siteA)).toBeUndefined();
+
+    expect((await api(token).patch(`/erp/receiving/${pending.body.data.id}`, { status: 'Approved' })).status).toBe(200);
+    expect(await stock(siteA)).toMatchObject({ opening: 0, received: 40, issued: 0, closing: 40, alert: 'OK' });
+    expect((await api(token).get(`/erp/purchase/${po.body.data.id}`)).body.data.status).toBe('Received');
+
+    expect((await move({ type: 'Transfer', site: siteA, quantity: 5, status: 'Approved' })).status).toBe(422);
+    expect((await move({ type: 'Transfer', site: siteA, toSite: siteB, quantity: 35, status: 'Approved' })).status).toBe(201);
+    expect(await stock(siteA)).toMatchObject({ issued: 35, closing: 5, alert: 'Low' });
+    expect(await stock(siteB)).toMatchObject({ received: 35, closing: 35 });
+
+    const edit = await api(token).patch(`/erp/inventory/${(await stock(siteA)).id}`, { closing: 999, opening: 10 });
+    expect(edit.status).toBe(200);
+    expect(edit.body.data.closing).toBe(15);
+
+    expect((await api(token).delete(`/erp/receiving/${pending.body.data.id}`)).status).toBe(204);
+    expect((await api(token).get(`/erp/purchase/${po.body.data.id}`)).body.data.status).toBe('Approved');
+  });
+});
+
+describe('MB sheets on bills', () => {
+  it('only bills approved sheets, once per register', async () => {
+    const { token } = await loginAs('super_admin');
+    const tag = Date.now();
+    const [done, draft] = [`MB-A${tag}`, `MB-D${tag}`];
+    const measure = (mbSheet: string, status: string) =>
+      api(token).post('/erp/measurements', { mbSheet, project: 'Billing Test Project', item: 'PCC', quantity: 10, unit: 'Cum', rate: 100, status });
+    expect((await measure(done, 'Approved')).status).toBe(201);
+    expect((await measure(draft, 'Draft')).status).toBe(201);
+    const bill = (raNo: string, mbRef: string) =>
+      api(token).post('/erp/billing/client', { project: 'Billing Test Project', raNo, billDate: '2026-10-20', amount: 1000, mbRef });
+
+    const first = await bill(`RA-1-${tag}`, `${done}, Client letter 12 Oct`);
+    expect(first.status).toBe(201);
+    const again = await bill(`RA-2-${tag}`, done.toLowerCase());
+    expect(again.status).toBe(422);
+    expect(JSON.stringify(again.body)).toContain(`RA-1-${tag}`);
+    expect((await bill(`RA-3-${tag}`, draft)).status).toBe(422);
+
+    expect((await api(token).patch(`/erp/billing/client/${first.body.data.id}`, { amount: 1200 })).status).toBe(200);
+    expect((await api(token).post('/erp/billing/contractor', { contractor: 'Akash Builders', billNo: `CB-${tag}`, billDate: '2026-10-20', amount: 800, mbRef: done })).status).toBe(201);
+    expect((await api(token).delete(`/erp/billing/client/${first.body.data.id}`)).status).toBe(204);
+    expect((await bill(`RA-4-${tag}`, done)).status).toBe(201);
+  });
+});
+
+describe('invoice register', () => {
+  it('rejects the same invoice number twice for one party', async () => {
+    const { token } = await loginAs('super_admin');
+    const number = `TAX/${Date.now()}`;
+    const invoice = (party: string, no = number) =>
+      api(token).post('/erp/accounts/invoices', { type: 'Vendor', party, number: no, date: '2026-10-20', amount: 5000 });
+    const first = await invoice('Shree Cement Traders');
+    expect(first.status).toBe(201);
+    const repeat = await invoice('shree cement traders ', ` ${number.toLowerCase()}`);
+    expect(repeat.status).toBe(409);
+    expect(JSON.stringify(repeat.body)).toContain(first.body.data.id);
+    expect((await invoice('Another Supplier')).status).toBe(201);
+    expect((await api(token).patch(`/erp/accounts/invoices/${first.body.data.id}`, { amount: 5200 })).status).toBe(200);
+  });
+});
+
+describe('field visits', () => {
+  it('stores the visiting employee from the employee list, or an outside name as typed', async () => {
+    const emp = await makeEmployee({ role: 'Marketing', dept: 'Marketing' });
+    const { token } = await loginAs('marketing');
+    const visit = (body: object) => api(token).post('/erp/marketing/visits', { date: '2026-10-27', company: 'Lemon Tree Hotels', location: 'Gurugram', ...body });
+    const mine = await visit({ employeeId: emp.code });
+    expect(mine.status).toBe(201);
+    expect(mine.body.data).toMatchObject({ employee: emp.name, employeeId: emp.code });
+    const outside = await visit({ employee: 'Agent — R. Mehta' });
+    expect(outside.body.data).toMatchObject({ employee: 'Agent — R. Mehta', employeeId: '' });
+    expect((await visit({ employeeId: 'E-0000' })).status).toBe(422);
+    expect((await visit({})).status).toBe(422);
+  });
+});
+
+describe('onboarding from recruitment', () => {
+  it('onboards a selected candidate once and marks them Joined on completion', async () => {
+    const { token } = await loginAs('hr');
+    const cand = await api(token).post('/erp/recruitment', { position: 'Site Engineer', candidate: `Onboard Test ${Date.now()}`, stage: 'Selected' });
+    expect(cand.status).toBe(201);
+    const ref = cand.body.data.id;
+
+    const onb = await api(token).post('/erp/onboarding', { candidateRef: ref.toLowerCase(), employee: cand.body.data.candidate, position: 'Site Engineer' });
+    expect(onb.status).toBe(201);
+    expect(onb.body.data).toMatchObject({ candidateRef: ref, employee: cand.body.data.candidate });
+    expect((await api(token).post('/erp/onboarding', { candidateRef: ref, employee: 'Again' })).status).toBe(409);
+    expect((await api(token).post('/erp/onboarding', { candidateRef: 'REC-99999', employee: 'Nobody' })).status).toBe(422);
+    expect((await api(token).post('/erp/onboarding', { employee: 'Direct Hire' })).status).toBe(201);
+
+    expect((await api(token).patch(`/erp/onboarding/${onb.body.data.id}`, { status: 'Completed' })).status).toBe(200);
+    expect((await api(token).get(`/erp/recruitment/${ref}`)).body.data).toMatchObject({ stage: 'Joined', status: 'Closed' });
+
+    const emp = await makeEmployee();
+    expect((await api(token).patch(`/erp/onboarding/${onb.body.data.id}`, { employeeRef: 'E-00000' })).status).toBe(422);
+    const linked = await api(token).patch(`/erp/onboarding/${onb.body.data.id}`, { employeeRef: emp.code.toLowerCase() });
+    expect(linked.status).toBe(200);
+    expect(linked.body.data.employeeRef).toBe(emp.code);
+  });
+});
+
+describe('HR letters', () => {
+  it('issues offers to candidates and keeps statuses per letter type', async () => {
+    const { token } = await loginAs('hr');
+    const cand = await api(token).post('/erp/recruitment', { position: 'Site Engineer', candidate: `Offer Test ${Date.now()}`, stage: 'Selected' });
+    const ref = cand.body.data.id;
+    const letter = (body: object) => api(token).post('/erp/hr-letters', { subject: 'Letter', date: '2026-10-31', ...body });
+
+    const offer = await letter({ type: 'Offer', candidateRef: ref, employee: cand.body.data.candidate, status: 'Issued' });
+    expect(offer.status).toBe(201);
+    expect(offer.body.data).toMatchObject({ candidateRef: ref, employee: cand.body.data.candidate, employeeId: '' });
+    expect((await api(token).get(`/erp/recruitment/${ref}`)).body.data.stage).toBe('Offer');
+    expect((await api(token).patch(`/erp/hr-letters/${offer.body.data.id}`, { status: 'Accepted' })).status).toBe(200);
+    expect((await api(token).patch(`/erp/hr-letters/${offer.body.data.id}`, { status: 'Acknowledged' })).status).toBe(422);
+
+    const emp = await makeEmployee();
+    const warning = await letter({ type: 'Show-Cause Notice', employeeId: emp.code, candidateRef: ref });
+    expect(warning.status).toBe(201);
+    expect(warning.body.data).toMatchObject({ employee: emp.name, employeeId: emp.code, candidateRef: '' });
+    expect((await letter({ type: 'Termination', employeeId: emp.code, status: 'Accepted' })).status).toBe(422);
+    expect((await letter({ type: 'Experience', employee: 'Former Staff — A. Kumar', status: 'Issued' })).status).toBe(201);
+  });
+});
+
+describe('engagement notifications', () => {
+  it('notifies the chosen audience once when a communication is published', async () => {
+    const { token: hr } = await loginAs('hr');
+    const { token: accounts } = await loginAs('accounts');
+    const siteEmp = await makeEmployee();
+    const officeEmp = await makeEmployee({ site: 'Head Office — Krishna Nagar' });
+    const { token: siteStaff } = await loginAs('employee', { employee: { code: siteEmp.code, name: siteEmp.name } });
+    const { token: officeStaff } = await loginAs('employee', { employee: { code: officeEmp.code, name: officeEmp.name } });
+    const titles = async (token: string) => ((await api(token).get('/erp/notifications?limit=100')).body.data as Array<{ title: string }>).map((n) => n.title);
+    const tag = Date.now();
+
+    const hrOnly = await api(hr).post('/erp/hr-engagement', { date: '2026-11-01', type: 'Notice', title: `HR review ${tag}`, audience: 'HR', message: 'Bring files', status: 'Planned' });
+    expect(hrOnly.status).toBe(201);
+    expect(await titles(hr)).not.toContain(`Notice: HR review ${tag}`);
+    await api(hr).patch(`/erp/hr-engagement/${hrOnly.body.data.id}`, { status: 'Published' });
+    await api(hr).patch(`/erp/hr-engagement/${hrOnly.body.data.id}`, { message: 'Bring files and ID' });
+    expect((await titles(hr)).filter((t) => t === `Notice: HR review ${tag}`)).toHaveLength(1);
+    expect(await titles(accounts)).not.toContain(`Notice: HR review ${tag}`);
+
+    await api(hr).post('/erp/hr-engagement', { date: '2026-11-02', type: 'Training', title: `Scaffold safety ${tag}`, audience: 'Site Team', status: 'Published' });
+    expect(await titles(siteStaff)).toContain(`Training: Scaffold safety ${tag}`);
+    expect(await titles(officeStaff)).not.toContain(`Training: Scaffold safety ${tag}`);
+
+    await api(hr).post('/erp/hr-engagement', { date: '2026-11-03', type: 'Celebration', title: `Diwali ${tag}`, audience: 'All', status: 'Published' });
+    expect(await titles(officeStaff)).toContain(`Celebration: Diwali ${tag}`);
+    expect(await titles(accounts)).toContain(`Celebration: Diwali ${tag}`);
+  });
+});
+
 describe('register CRUD + RBAC', () => {
   it('creates, lists, updates and soft-deletes a safety permit with generated codes', async () => {
     const { token } = await loginAs('safety');

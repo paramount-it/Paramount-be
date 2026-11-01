@@ -12,4 +12,5 @@ export const manpowerFields: FieldDef[] = [
   {"key":"present","label":"Present","type":"number"},
   {"key":"productivity","label":"Productivity Note","type":"text"},
   {"key":"remarks","label":"Remarks","type":"textarea"},
+  {"key":"countedFrom","label":"Counted From","type":"select","default":"Head-count","options":["Head-count","Named workers"]},
 ];

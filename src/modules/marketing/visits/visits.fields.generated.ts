@@ -5,7 +5,8 @@ export const visitsMeta: RegisterMeta = {"module":"marketing_visits","path":"/ma
 
 export const visitsFields: FieldDef[] = [
   {"key":"date","label":"Date","type":"date","required":true},
-  {"key":"employee","label":"Marketing Employee","type":"text","required":true},
+  {"key":"employee","label":"Marketing Employee","type":"text","required":true,"ref":"STAFF","staff":{"idKey":"employeeId","allowOther":true}},
+  {"key":"employeeId","label":"Marketing Employee (employee)","type":"text"},
   {"key":"company","label":"Company","type":"text","required":true},
   {"key":"location","label":"Location","type":"text","required":true},
   {"key":"checkIn","label":"Check-in","type":"time"},

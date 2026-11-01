@@ -16,6 +16,7 @@ import { uploadsRouter } from './uploads/uploads.routes.js';
 import { lookupsRouter } from './lookups/lookups.routes.js';
 import { employeesRouter } from './hr/employees/employee.routes.js';
 import { payrollRouter } from './hr/payroll/payroll.routes.js';
+import { mapsRouter } from './hr/location/maps.routes.js';
 import { meRouter } from './self/me.routes.js';
 import { cmsRouter } from './cms/cms.routes.js';
 import { dashboardRouter, reportsRouter } from './dashboard/dashboard.routes.js';
@@ -54,6 +55,7 @@ export function buildErpRouter() {
   r.use('/uploads', uploadsRouter);
   r.use('/lookups', lookupsRouter);
   r.use('/employees', employeesRouter);
+  r.use('/maps', mapsRouter);
   r.use('/payroll', payrollRouter);
   r.use('/cms', cmsRouter);
   r.use('/dashboard', dashboardRouter);

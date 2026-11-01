@@ -47,6 +47,25 @@ describe('auth', () => {
     expect((await api(token).get('/auth/me')).status).toBe(401);
   });
 
+  it('gives the mobile app its refresh token in the body instead of a cookie', async () => {
+    await User.create({ code: 'U-MOB', email: 'mobile@example.com', name: 'Mobile', role: 'accounts', passwordHash: await hashPassword(PASSWORD), mustChangePassword: false });
+    const login = await request(getApp()).post('/api/v1/auth/login').set('X-Client', 'mobile').send({ email: 'mobile@example.com', password: PASSWORD });
+    expect(login.status).toBe(200);
+    expect(login.headers['set-cookie']).toBeUndefined();
+    const { refreshToken } = login.body.data;
+    expect(typeof refreshToken).toBe('string');
+
+    expect((await request(getApp()).post('/api/v1/auth/refresh').send({ refreshToken })).status).toBe(401);
+    const r1 = await request(getApp()).post('/api/v1/auth/refresh').set('X-Client', 'mobile').send({ refreshToken });
+    expect(r1.status).toBe(200);
+    expect(r1.body.data.refreshToken).not.toBe(refreshToken);
+    expect((await api(r1.body.data.accessToken).get('/auth/me')).status).toBe(200);
+
+    const out = await request(getApp()).post('/api/v1/auth/logout').set('X-Client', 'mobile').set('Authorization', `Bearer ${r1.body.data.accessToken}`).send({ refreshToken: r1.body.data.refreshToken });
+    expect(out.status).toBe(204);
+    expect((await request(getApp()).post('/api/v1/auth/refresh').set('X-Client', 'mobile').send({ refreshToken: r1.body.data.refreshToken })).status).toBe(401);
+  });
+
   it('refuses cookie endpoints from foreign origins', async () => {
     const { cookie } = await loginAs('accounts');
     const r = await request(getApp()).post('/api/v1/auth/refresh').set('Origin', 'https://evil.example').set('Cookie', refreshCookie(cookie));

@@ -22,11 +22,12 @@ export async function loadLookups() {
     registry.get('sites')?.model.find({ deletedAt: null }, { _id: 0, name: 1, project: 1, location: 1, status: 1 }).sort({ name: 1 }).lean() ?? [],
     distinct('contractors', 'name'),
     distinct('vendors', 'name'),
-    distinct('materials', 'name'),
+    registry.get('materials')?.model.find({ deletedAt: null }, { _id: 0, name: 1, unit: 1, rate: 1, category: 1, status: 1 }).sort({ name: 1 }).lean() ?? [],
     registry.get('masters')?.model.find({ deletedAt: null }).lean() ?? [],
     registry.get('holidays')?.model.find({ deletedAt: null, status: { $ne: 'Inactive' } }, { _id: 0, date: 1, name: 1 }).sort({ date: 1 }).lean() ?? [],
   ]);
   const projectNames = (projects as Array<{ name: string }>).map((p) => p.name);
+  const materialRows = (materials as Array<{ name?: string; unit?: string; rate?: number; category?: string; status?: string }>).filter((m) => m.name);
   const siteRows = (sites as Array<{ name?: string; project?: string; location?: string; status?: string }>).filter((s) => s.name);
   const siteShort = [...new Set(siteRows.map((s) => s.name!))];
   return {
@@ -40,7 +41,8 @@ export async function loadLookups() {
     CLIENTS: clients,
     CONTRACTORS: contractors,
     VENDORS: vendors,
-    MATERIAL_NAMES: materials,
+    MATERIAL_NAMES: [...new Set(materialRows.map((m) => m.name!))],
+    materials: materialRows.map(({ name, unit, rate, category, status }) => ({ name, unit, rate, category, status })),
     HOLIDAYS: Object.fromEntries((holidays as Array<{ date?: string; name?: string }>)
       .filter((h) => h.date && h.name)
       .map((h) => [h.date, h.name])),
@@ -55,5 +57,5 @@ export const lookupsRouter = Router();
 
 lookupsRouter.get('/', async (_req, res) => {
   res.setHeader('Cache-Control', 'private, no-cache');
-  ok(res, await cached('lookups:v3', 300, loadLookups, ['lookups']));
+  ok(res, await cached('lookups:v5', 300, loadLookups, ['lookups']));
 });

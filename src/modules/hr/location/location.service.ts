@@ -15,6 +15,9 @@ const pingSchema = new mongoose.Schema(
     lat: { type: Number, required: true, min: -90, max: 90 },
     lng: { type: Number, required: true, min: -180, max: 180 },
     accuracy: Number,
+    speed: Number,
+    battery: Number,
+    source: { type: String, enum: ['app', 'web'] },
   },
   { versionKey: false },
 );
@@ -27,6 +30,9 @@ export interface PingInput {
   lat: number;
   lng: number;
   accuracy?: number;
+  speed?: number;
+  battery?: number;
+  source?: 'app' | 'web';
   at?: string;
 }
 
@@ -39,13 +45,16 @@ export async function recordPings(pings: PingInput[], ctx: Ctx) {
   const docs = pings
     .map((p) => ({ ...p, atDate: p.at ? new Date(p.at) : new Date() }))
     .filter((p) => !Number.isNaN(p.atDate.getTime()) && p.atDate.getTime() <= now + 60_000 && p.atDate.getTime() > now - 24 * 3600_000)
-    .map((p) => ({ employeeId: ctx.user!.employeeId!, date: nowIst(p.atDate).date, at: p.atDate, lat: p.lat, lng: p.lng, accuracy: p.accuracy }));
+    .map((p) => ({
+      employeeId: ctx.user!.employeeId!, date: nowIst(p.atDate).date, at: p.atDate, lat: p.lat, lng: p.lng,
+      accuracy: p.accuracy, speed: p.speed, battery: p.battery, source: p.source,
+    }));
   if (docs.length) await LocationPing.insertMany(docs, { ordered: false });
   return { accepted: docs.length, rejected: pings.length - docs.length };
 }
 
 export async function pingsOn(employeeId: string, date: string) {
-  return LocationPing.find({ employeeId, date }, { _id: 0, lat: 1, lng: 1, accuracy: 1, at: 1 }).sort({ at: 1 }).limit(2000).lean();
+  return LocationPing.find({ employeeId, date }, { _id: 0, lat: 1, lng: 1, accuracy: 1, speed: 1, battery: 1, source: 1, at: 1 }).sort({ at: 1 }).limit(2000).lean();
 }
 
 export async function datesWithPings(employeeId: string, from: string, to: string) {

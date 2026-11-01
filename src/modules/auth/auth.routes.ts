@@ -1,4 +1,4 @@
-import { Router, type CookieOptions, type Response } from 'express';
+import { Router, type CookieOptions, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { authenticate, checkOrigin } from '../../core/middleware/auth.js';
@@ -19,10 +19,20 @@ const cookieOpts = (): CookieOptions => ({
   maxAge: env.REFRESH_TOKEN_TTL_DAYS * 86400 * 1000,
 });
 
-function sendSession(res: Response, tokens: auth.TokenPair, user: unknown) {
-  res.cookie(REFRESH_COOKIE, tokens.refreshToken, cookieOpts());
+/** Native apps can't hold the httpOnly cookie, so they send `X-Client: mobile` and keep the refresh token in secure storage. */
+const isMobile = (req: Request) => req.get('x-client') === 'mobile';
+
+function sendSession(req: Request, res: Response, tokens: auth.TokenPair, user: unknown) {
   res.setHeader('Cache-Control', 'no-store');
+  if (isMobile(req)) return ok(res, { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, expiresIn: tokens.expiresIn, user });
+  res.cookie(REFRESH_COOKIE, tokens.refreshToken, cookieOpts());
   return ok(res, { accessToken: tokens.accessToken, expiresIn: tokens.expiresIn, user });
+}
+
+/** Mobile clients send the refresh token in the body; browsers only ever via the cookie. */
+function refreshTokenOf(req: Request): string | undefined {
+  const token = isMobile(req) ? req.body?.refreshToken : req.cookies?.[REFRESH_COOKIE];
+  return typeof token === 'string' && token.length <= 200 ? token : undefined;
 }
 
 export const authRouter = Router();
@@ -43,7 +53,7 @@ authRouter.post(
     }
     const { tokens, user } = result;
     await recordAudit({ user: { ...(user as any), tv: 0, status: 'Active' }, module: 'users_roles', action: 'Signed in', entity: user.id, ip: req.ip, requestId: String(req.id) });
-    sendSession(res, tokens, user);
+    sendSession(req, res, tokens, user);
   },
 );
 
@@ -59,7 +69,7 @@ authRouter.post(
       user: { ...(user as any), tv: 0, status: 'Active' }, module: 'users_roles', action: 'Signed in',
       detail: 'Email code verified', entity: user.id, ip: req.ip, requestId: String(req.id),
     });
-    sendSession(res, tokens, user);
+    sendSession(req, res, tokens, user);
   },
 );
 
@@ -74,19 +84,19 @@ authRouter.post(
 );
 
 authRouter.post('/refresh', checkOrigin, rateLimit({ name: 'refresh', windowSec: 900, max: 120 }), async (req, res) => {
-  const token = req.cookies?.[REFRESH_COOKIE];
-  if (!token || typeof token !== 'string') throw new ApiError(401, 'REFRESH_INVALID', 'Session expired, please sign in again');
+  const token = refreshTokenOf(req);
+  if (!token) throw new ApiError(401, 'REFRESH_INVALID', 'Session expired, please sign in again');
   try {
     const { tokens, user } = await auth.refresh(token);
-    sendSession(res, tokens, user);
+    sendSession(req, res, tokens, user);
   } catch (err) {
-    res.clearCookie(REFRESH_COOKIE, { ...cookieOpts(), maxAge: undefined });
+    if (!isMobile(req)) res.clearCookie(REFRESH_COOKIE, { ...cookieOpts(), maxAge: undefined });
     throw err;
   }
 });
 
 authRouter.post('/logout', checkOrigin, async (req, res) => {
-  const token = typeof req.cookies?.[REFRESH_COOKIE] === 'string' ? req.cookies[REFRESH_COOKIE] : undefined;
+  const token = refreshTokenOf(req);
   let user;
   const header = req.get('authorization');
   if (header) {
@@ -112,6 +122,6 @@ authRouter.post(
   async (req, res) => {
     const tokens = await auth.changePassword(req.user!, req.body.currentPassword, req.body.newPassword);
     await recordAudit({ user: req.user, module: 'users_roles', action: 'Changed password', entity: req.user!.id, ip: req.ip, requestId: String(req.id) });
-    sendSession(res, tokens, await auth.profileOf(req.user!));
+    sendSession(req, res, tokens, await auth.profileOf(req.user!));
   },
 );

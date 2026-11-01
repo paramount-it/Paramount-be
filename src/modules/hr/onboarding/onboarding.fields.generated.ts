@@ -4,7 +4,8 @@ import type { FieldDef, RegisterMeta } from '../../../core/crud/fields.js';
 export const onboardingMeta: RegisterMeta = {"module":"onboarding","path":"/onboarding","prefix":"ONB","title":"Onboarding","dateKey":"doj"};
 
 export const onboardingFields: FieldDef[] = [
-  {"key":"employee","label":"Employee","type":"text","required":true},
+  {"key":"candidateRef","label":"Selected Candidate","type":"text"},
+  {"key":"employee","label":"Candidate / New Joinee","type":"text","required":true},
   {"key":"position","label":"Position","type":"text"},
   {"key":"site","label":"Site","type":"select","ref":"SITE_SHORT"},
   {"key":"doj","label":"Date of Joining","type":"date"},
@@ -12,4 +13,5 @@ export const onboardingFields: FieldDef[] = [
   {"key":"appointment","label":"Appointment Letter","type":"file"},
   {"key":"bank","label":"Bank Details","type":"select","default":"Pending","options":["Pending","Collected"]},
   {"key":"status","label":"Status","type":"select","default":"In Progress","options":["In Progress","Completed","On Hold"]},
+  {"key":"employeeRef","label":"Employee Record","type":"text"},
 ];

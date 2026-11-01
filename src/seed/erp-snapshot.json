@@ -2239,6 +2239,16 @@
     "Krishna Nagar",
     "Ghaziabad, U.P."
    ],
+   "city": "Ghaziabad",
+   "region": "Uttar Pradesh",
+   "postalCode": "201001",
+   "areasServed": [
+    "Ghaziabad",
+    "Noida",
+    "Greater Noida",
+    "Delhi NCR",
+    "Uttar Pradesh"
+   ],
    "phone": "+91 7838598391",
    "email": "info@paramountconstructions.co.in",
    "whatsapp": "+91 7838598391",
@@ -8305,91 +8315,100 @@
     "id": "STK-01",
     "site": "Max Hospital — Main Site",
     "material": "OPC 53 Grade Cement",
-    "opening": 420,
-    "received": 120,
-    "issued": 340,
+    "opening": 200,
+    "received": 0,
+    "issued": 0,
     "closing": 200,
-    "alert": "Low"
+    "alert": "Low",
+    "asOf": "2026-09-30"
    },
    {
     "id": "STK-02",
     "site": "Max Hospital — Main Site",
     "material": "TMT Steel 16mm",
-    "opening": 8,
-    "received": 12,
-    "issued": 9,
+    "opening": 11,
+    "received": 0,
+    "issued": 0,
     "closing": 11,
-    "alert": "OK"
+    "alert": "OK",
+    "asOf": "2026-09-30"
    },
    {
     "id": "STK-03",
     "site": "Max Hospital — Main Site",
     "material": "M-Sand",
-    "opening": 45,
-    "received": 30,
-    "issued": 68,
+    "opening": 7,
+    "received": 0,
+    "issued": 0,
     "closing": 7,
-    "alert": "Critical"
+    "alert": "Critical",
+    "asOf": "2026-09-30"
    },
    {
     "id": "STK-04",
     "site": "Noida One — Block A",
     "material": "Gypsum Board 12.5mm",
-    "opening": 1200,
-    "received": 600,
-    "issued": 1140,
+    "opening": 660,
+    "received": 0,
+    "issued": 0,
     "closing": 660,
-    "alert": "OK"
+    "alert": "OK",
+    "asOf": "2026-09-30"
    },
    {
     "id": "STK-05",
     "site": "Noida One — Block A",
     "material": "Emulsion Paint — Interior",
-    "opening": 240,
+    "opening": 92,
     "received": 0,
-    "issued": 148,
+    "issued": 0,
     "closing": 92,
-    "alert": "Low"
+    "alert": "Low",
+    "asOf": "2026-09-30"
    },
    {
     "id": "STK-06",
     "site": "Lemon Tree — Guest Block",
     "material": "Vitrified Tile 600x600",
-    "opening": 380,
-    "received": 110,
-    "issued": 240,
+    "opening": 250,
+    "received": 0,
+    "issued": 0,
     "closing": 250,
-    "alert": "OK"
+    "alert": "OK",
+    "asOf": "2026-09-30"
    },
    {
     "id": "STK-07",
     "site": "Lemon Tree — Guest Block",
     "material": "PVC Conduit 25mm",
-    "opening": 900,
-    "received": 400,
-    "issued": 860,
+    "opening": 440,
+    "received": 0,
+    "issued": 0,
     "closing": 440,
-    "alert": "Low"
+    "alert": "Low",
+    "asOf": "2026-09-30"
    },
    {
     "id": "STK-08",
     "site": "Lemon Tree — Guest Block",
     "material": "CPVC Pipe 25mm",
-    "opening": 520,
+    "opening": 230,
     "received": 0,
-    "issued": 290,
+    "issued": 0,
     "closing": 230,
-    "alert": "Low"
+    "alert": "Low",
+    "asOf": "2026-09-30"
    },
    {
     "id": "STK-09",
     "site": "IGI Lounge — T3 Site",
     "material": "OPC 53 Grade Cement",
-    "opening": 0,
-    "received": 60,
+    "opening": 60,
+    "received": 0,
     "issued": 0,
     "closing": 60,
-    "alert": "OK"
+    "alert": "OK",
+    "asOf": "2026-09-30"
    },
    {
     "id": "STK-10",
@@ -8399,7 +8418,8 @@
     "received": 0,
     "issued": 0,
     "closing": 3,
-    "alert": "OK"
+    "alert": "OK",
+    "asOf": "2026-09-30"
    }
   ],
   "material_requests": [

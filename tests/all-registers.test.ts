@@ -29,7 +29,9 @@ describe('every register (generated + dedicated)', () => {
       i += 1;
       const staffKeys = new Set(reg.fields.flatMap((f) => (f.staff ? [f.key, f.staff.idKey] : [])));
       const body = Object.fromEntries(reg.fields.filter((f) => f.type !== 'file' && !staffKeys.has(f.key)).map((f) => [f.key, sample(f, i)]));
+      for (const f of reg.fields) if (f.required && f.staff?.allowOther) body[f.key] = `Outside Person ${i}`;
       if (reg.meta.module === 'leave') Object.assign(body, { type: 'CL', from: '2026-05-04', to: '2026-05-04', employee: `Leave Person ${i}` });
+      if (reg.meta.module === 'onboarding' || reg.meta.module === 'hr_letters') Object.assign(body, { candidateRef: '' });
       if (reg.meta.module === 'attendance') Object.assign(body, { in: '09:00', out: '18:00' });
       if (reg.meta.module === 'projects') Object.assign(body, { progress: 10, start: '2026-01-01', end: '2026-12-31' });
       if (reg.meta.module === 'tasks') Object.assign(body, { start: '2026-01-01', due: '2026-01-05', assigneeId: (await makeEmployee()).code });

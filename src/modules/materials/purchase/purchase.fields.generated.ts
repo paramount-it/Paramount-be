@@ -8,9 +8,10 @@ export const purchaseFields: FieldDef[] = [
   {"key":"date","label":"Date","type":"date","required":true},
   {"key":"vendor","label":"Vendor","type":"select","ref":"VENDORS"},
   {"key":"site","label":"Site","type":"select","ref":"SITE_SHORT"},
-  {"key":"material","label":"Material","type":"text","required":true},
+  {"key":"material","label":"Material","type":"select","required":true,"ref":"MATERIAL_NAMES"},
   {"key":"quantity","label":"Quantity","type":"number"},
   {"key":"unit","label":"Unit","type":"select","options":["Bag","MT","Cum","Sqm","Rmt","Nos","Ltr"]},
+  {"key":"rate","label":"Rate (₹ / unit)","type":"number"},
   {"key":"amount","label":"Amount (₹)","type":"number"},
   {"key":"status","label":"Status","type":"select","default":"Pending","options":["Pending","Approved","Rejected","Received"]},
 ];

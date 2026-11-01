@@ -109,6 +109,7 @@ labourOpsRouter.put(
     for (const [id, present] of Object.entries(gangs)) {
       const row = await manpower.service.get(id, ctxOf(req));
       if (row?.date !== date) throw ApiError.badRequest(`Gang ${id} is not recorded on ${date}`);
+      if (row?.countedFrom === 'Named workers') throw ApiError.badRequest(`Gang ${id} is counted from its workers' marks`);
       await manpower.service.update(id, { present }, ctxOf(req));
     }
     await recordAudit({ user: req.user, module: 'manpower', action: 'Marked labour attendance', entity: date, detail: `${ids.length} workers, ${Object.keys(gangs).length} gangs`, ip: req.ip, requestId: String(req.id) });

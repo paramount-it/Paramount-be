@@ -1,8 +1,16 @@
 import mongoose from 'mongoose';
+import { GEO_STATUSES, REVIEW_STATUSES } from './geofence.js';
 
 export const WORK_MODES = ['Office', 'Site', 'Field Visit'] as const;
+/** Why the device gave no position at punch time. */
+export const LOCATION_ERRORS = ['denied', 'unavailable', 'timeout', 'unsupported'] as const;
 
-const geo = new mongoose.Schema({ lat: Number, lng: Number, accuracy: Number }, { _id: false });
+export const geo = new mongoose.Schema({ lat: Number, lng: Number, accuracy: Number, mocked: Boolean }, { _id: false });
+/** Result of the punch-in location check against the employee's allowed sites. */
+export const geoCheck = new mongoose.Schema(
+  { status: { type: String, enum: GEO_STATUSES }, site: String, distanceM: Number, radiusM: Number },
+  { _id: false },
+);
 
 const punchSchema = new mongoose.Schema(
   {
@@ -17,6 +25,17 @@ const punchSchema = new mongoose.Schema(
     outAt: Date,
     inLoc: geo,
     outLoc: geo,
+    inLocError: { type: String, enum: LOCATION_ERRORS },
+    outLocError: { type: String, enum: LOCATION_ERRORS },
+    inAddress: String,
+    outAddress: String,
+    inCheck: geoCheck,
+    outCheck: geoCheck,
+    /** Set when a location check flagged the punch; HR approves or rejects it. */
+    review: { type: String, enum: REVIEW_STATUSES },
+    reviewNote: String,
+    reviewedBy: String,
+    reviewedAt: Date,
     late: Boolean,
     ip: String,
   },

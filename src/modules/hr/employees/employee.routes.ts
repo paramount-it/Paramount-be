@@ -9,8 +9,9 @@ import { ctxOf } from '../../../core/crud/register.js';
 import { can } from '../../rbac/rbac.service.js';
 import { myPayslips } from '../payroll/payroll.service.js';
 import { attendanceMonth, claimsOf } from './employee.history.js';
-import { datesWithPings, pingsOn } from '../location/location.service.js';
-import { punchHistory } from '../punches/punch.service.js';
+import { pingsOn } from '../location/location.service.js';
+import { locationDay, trackedDates } from '../location/location.day.js';
+import { punchHistory, reviewPunch } from '../punches/punch.service.js';
 import { balanceSummary } from '../leave/leave.register.js';
 import { employeeCreate, employeeUpdate } from './employee.schema.js';
 import * as svc from './employee.service.js';
@@ -59,7 +60,21 @@ employeesRouter.get('/:id/location', authorize('employees', 'view'), validate({ 
 
 employeesRouter.get('/:id/location/dates', authorize('employees', 'view'), validate({ params: idParam, query: z.object({ from: zDate, to: zDate }) }), async (req, res) => {
   const emp = await svc.getEmployeeDoc(req.valid.params.id, ctxOf(req));
-  ok(res, await datesWithPings(emp.code, req.valid.query.from, req.valid.query.to));
+  ok(res, await trackedDates(emp.code, req.valid.query.from, req.valid.query.to));
+});
+
+employeesRouter.put(
+  '/:id/punches/:date/review',
+  authorize('attendance', 'edit'),
+  validate({ params: idParam.extend({ date: zDate }), body: z.object({ decision: z.enum(['Approved', 'Rejected']), note: z.string().trim().max(300).optional() }) }),
+  async (req, res) => {
+    const emp = await svc.getEmployeeDoc(req.valid.params.id, ctxOf(req));
+    ok(res, await reviewPunch(emp.code, req.valid.params.date, req.body, ctxOf(req)));
+  },
+);
+
+employeesRouter.get('/:id/location/day', authorize('employees', 'view'), validate({ params: idParam, query: z.object({ date: zDate }) }), async (req, res) => {
+  ok(res, await locationDay(await svc.getEmployeeDoc(req.valid.params.id, ctxOf(req)), req.valid.query.date));
 });
 
 employeesRouter.get('/:id/punches', authorize('attendance', 'view'), validate({ params: idParam, query: z.object({ from: zDate, to: zDate }) }), async (req, res) => {

@@ -9,9 +9,11 @@ export const clientBillingFields: FieldDef[] = [
   {"key":"raNo","label":"RA Bill No.","type":"text","required":true},
   {"key":"period","label":"Period","type":"text"},
   {"key":"billDate","label":"Bill Date","type":"date","required":true},
-  {"key":"mbRef","label":"MB Sheet Reference","type":"text"},
+  {"key":"mbRef","label":"MB Sheets Covered","type":"text"},
   {"key":"amount","label":"Bill Amount (₹)","type":"number","required":true},
   {"key":"received","label":"Amount Received (₹)","type":"number"},
   {"key":"status","label":"Status","type":"select","default":"Draft","options":["Draft","Submitted","Approved","Paid","Part-Paid"]},
+  {"key":"billPdf","label":"Bill PDF (as submitted)","type":"file"},
+  {"key":"certifiedPdf","label":"Certified Copy","type":"file"},
   {"key":"notes","label":"Notes","type":"textarea"},
 ];

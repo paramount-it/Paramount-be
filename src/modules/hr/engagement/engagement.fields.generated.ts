@@ -7,7 +7,7 @@ export const engagementFields: FieldDef[] = [
   {"key":"date","label":"Date","type":"date","required":true},
   {"key":"type","label":"Type","type":"select","required":true,"options":["Notice","Announcement","Engagement Activity","Training","Celebration"]},
   {"key":"title","label":"Title","type":"text","required":true},
-  {"key":"audience","label":"Audience","type":"select","options":["All","Site Team","Head Office","HR","Accounts","Safety"]},
+  {"key":"audience","label":"Audience","type":"select","default":"All","options":["All","Site Team","Head Office","HR","Accounts","Safety"]},
   {"key":"owner","label":"Owner","type":"text"},
   {"key":"message","label":"Message / Details","type":"textarea"},
   {"key":"status","label":"Status","type":"select","default":"Planned","options":["Planned","Published","Completed"]},

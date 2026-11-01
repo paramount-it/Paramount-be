@@ -53,6 +53,13 @@ const schema = z.object({
   CLOUDINARY_FOLDER: z.string().default('paramount'),
   UPLOAD_MAX_MB: z.coerce.number().positive().max(50).default(10),
 
+  /** Server-side Google key (Geocoding + Roads APIs). Empty = no street addresses / road snapping. */
+  GOOGLE_MAPS_SERVER_KEY: z.string().optional().default(''),
+  /** Browser key (Maps JavaScript API, HTTP-referrer restricted) handed to the ERP to draw Google Maps. */
+  GOOGLE_MAPS_BROWSER_KEY: z.string().optional().default(''),
+  /** Seconds between background location pings from the app / ERP while tracking is on. */
+  LOCATION_INTERVAL_SEC: z.coerce.number().int().min(60).max(3600).default(300),
+
   WEBSITE_REVALIDATE_URL: z.string().url().optional().or(z.literal('')),
   REVALIDATE_SECRET: z.string().optional().default(''),
 

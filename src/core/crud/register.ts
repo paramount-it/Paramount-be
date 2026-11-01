@@ -38,6 +38,7 @@ export interface RegisterHooks {
   beforeUpdate?: (existing: Doc, patch: Doc, ctx: Ctx) => Promise<Doc | void> | Doc | void;
   afterWrite?: (after: Doc, before: Doc | null, ctx: Ctx) => Promise<void> | void;
   beforeDelete?: (existing: Doc, ctx: Ctx) => Promise<void> | void;
+  afterDelete?: (deleted: Doc, ctx: Ctx) => Promise<void> | void;
 }
 
 export interface RegisterOptions extends RegisterMeta {
@@ -248,6 +249,7 @@ function createService(opts: RegisterOptions, model: Model<any>, statusOptions: 
       const before = await findOne(id, ctx);
       await opts.hooks?.beforeDelete?.(before, ctx);
       await model.updateOne({ _id: before._id }, { $set: { deletedAt: new Date(), updatedBy: ctx.user?.id } }, { session: ctx.session });
+      await opts.hooks?.afterDelete?.(before, ctx);
       await recordAudit({ user: ctx.user, module, action: `Deleted ${title}`, entity: id, before, ip: ctx.ip, requestId: ctx.requestId });
       bus.emit('record.deleted', { module, title, record: present(before, true)!, user: ctx.user });
     },

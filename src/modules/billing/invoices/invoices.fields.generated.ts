@@ -4,9 +4,10 @@ import type { FieldDef, RegisterMeta } from '../../../core/crud/fields.js';
 export const invoicesMeta: RegisterMeta = {"module":"invoices","path":"/accounts/invoices","prefix":"INV","title":"Invoices","dateKey":"date"};
 
 export const invoicesFields: FieldDef[] = [
-  {"key":"number","label":"Invoice No.","type":"text","required":true},
-  {"key":"party","label":"Party","type":"text","required":true},
   {"key":"type","label":"Type","type":"select","required":true,"options":["Client","Vendor","Contractor"]},
+  {"key":"party","label":"Party","type":"text","required":true},
+  {"key":"number","label":"Invoice No.","type":"text","required":true},
+  {"key":"against","label":"Against","type":"text"},
   {"key":"date","label":"Date","type":"date","required":true},
   {"key":"amount","label":"Amount (₹)","type":"number","required":true},
   {"key":"gst","label":"GST (₹)","type":"number"},

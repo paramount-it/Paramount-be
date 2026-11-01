@@ -1680,6 +1680,14 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, Record<string, PermissionS
       "approve": true,
       "export": true
     },
+    "measurements": {
+      "view": true,
+      "export": true
+    },
+    "purchase": {
+      "view": true,
+      "export": true
+    },
     "budget_cost": {
       "view": true,
       "create": true,

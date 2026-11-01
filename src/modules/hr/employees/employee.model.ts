@@ -44,6 +44,10 @@ const employeeSchema = new mongoose.Schema(
     uan: s, pfApplicable: { ...s, default: 'Yes' }, pfNo: s, esicApplicable: { ...s, default: 'No' }, esic: s, file: s,
 
     locationTracking: { type: Boolean, default: false },
+    /** "Fixed location": punches farther than punchRadius from punchLocation are flagged for HR. */
+    punchRule: { ...s, enum: ['Anywhere', 'Fixed location'], default: 'Anywhere' },
+    punchLocation: { type: new mongoose.Schema({ lat: Number, lng: Number, label: String }, { _id: false }), default: null },
+    punchRadius: { type: Number, default: 150 },
     userId: { type: String, index: true },
   },
   { minimize: false },

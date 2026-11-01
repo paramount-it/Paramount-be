@@ -4,11 +4,13 @@ import type { FieldDef, RegisterMeta } from '../../../core/crud/fields.js';
 export const lettersMeta: RegisterMeta = {"module":"hr_letters","path":"/hr-letters","prefix":"HRL","title":"HR Letters","dateKey":"date"};
 
 export const lettersFields: FieldDef[] = [
-  {"key":"type","label":"Letter Type","type":"select","required":true,"options":["Appointment","Confirmation","Warning","Increment","Experience","Relieving"]},
-  {"key":"employee","label":"Employee","type":"text","required":true},
+  {"key":"type","label":"Letter Type","type":"select","required":true,"options":["Offer","Appointment","Confirmation","Increment","Show-Cause Notice","Warning","Experience","Relieving","Termination"]},
+  {"key":"candidateRef","label":"Candidate (from Recruitment)","type":"text"},
+  {"key":"employee","label":"Employee / Candidate","type":"text","required":true,"ref":"STAFF","staff":{"idKey":"employeeId","allowOther":true}},
+  {"key":"employeeId","label":"Employee / Candidate (employee)","type":"text"},
   {"key":"subject","label":"Subject","type":"text","required":true},
   {"key":"date","label":"Date","type":"date"},
   {"key":"issuedBy","label":"Issued By","type":"text"},
   {"key":"file","label":"Letter File","type":"file"},
-  {"key":"status","label":"Status","type":"select","default":"Draft","options":["Draft","Issued","Acknowledged"]},
+  {"key":"status","label":"Status","type":"select","default":"Draft","options":["Draft","Issued","Acknowledged","Accepted","Declined","Expired"]},
 ];

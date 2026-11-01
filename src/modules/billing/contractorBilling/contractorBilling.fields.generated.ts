@@ -8,10 +8,11 @@ export const contractorBillingFields: FieldDef[] = [
   {"key":"project","label":"Project","type":"select","ref":"PROJECT_NAMES"},
   {"key":"billNo","label":"Bill No.","type":"text","required":true},
   {"key":"billDate","label":"Bill Date","type":"date","required":true},
-  {"key":"mbRef","label":"MB Sheet Reference","type":"text"},
+  {"key":"mbRef","label":"MB Sheets Covered","type":"text"},
   {"key":"amount","label":"Amount (₹)","type":"number","required":true},
   {"key":"deduction","label":"Deduction (₹)","type":"number"},
   {"key":"verifiedBy","label":"Verified By","type":"text"},
   {"key":"status","label":"Status","type":"select","default":"Pending","options":["Pending","Verified","Approved","Paid","Rejected"]},
+  {"key":"billPdf","label":"Contractor Bill (PDF)","type":"file"},
   {"key":"remarks","label":"Remarks","type":"textarea"},
 ];

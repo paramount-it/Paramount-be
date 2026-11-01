@@ -69,11 +69,22 @@ describe('employees, punches, leave and payroll', () => {
     const inRes = await api(token).post('/erp/me/punch/in', { mode: 'Site', location: { lat: 28.6, lng: 77.3 } });
     expect(inRes.status).toBe(200);
     expect((await api(token).post('/erp/me/punch/in', { mode: 'Site' })).status).toBe(409);
-    const out = await api(token).post('/erp/me/punch/out', {});
+    const out = await api(token).post('/erp/me/punch/out', { locationError: 'denied' });
     expect(out.status).toBe(200);
     const att = await registry.get('attendance')!.model.findOne({ employee: emp.name, date: nowIst().date }).lean<Record<string, any>>();
     expect(att?.source).toBe('Punch');
     expect(att?.status).toBe('Half Day');
+    expect(att?.mode).toBe('Site');
+    expect(att?.inLoc).toMatchObject({ lat: 28.6, lng: 77.3 });
+    expect(att?.outLoc ?? null).toBeNull();
+    expect(att?.outLocError).toBe('denied');
+
+    const { token: hr } = await loginAs('hr');
+    const edit = await api(hr).patch(`/erp/attendance/${att!.code}`, { inLoc: { lat: 1, lng: 1 }, ot: 1 });
+    expect(edit.status).toBe(200);
+    expect(edit.body.data.outLocError).toBe('denied');
+    const after = await registry.get('attendance')!.model.findById(att!._id).lean<Record<string, any>>();
+    expect(after?.inLoc).toMatchObject({ lat: 28.6, lng: 77.3 });
 
     const { token: admin } = await loginAs('super_admin');
     expect((await api(admin).post('/erp/me/punch/in', { mode: 'Office' })).status).toBe(403);
@@ -145,5 +156,79 @@ describe('employees, punches, leave and payroll', () => {
     expect(ok.body.data.accepted).toBe(1);
     const trail = await api(hr).get(`/erp/employees/${emp.code}/location?date=${nowIst().date}`);
     expect(trail.body.data.pings).toHaveLength(1);
+  });
+
+  it('flags punches away from the employee punch-in location for HR, who can approve or reject them', async () => {
+    const { token: hr } = await loginAs('hr');
+    const far = await makeEmployee();
+    const near = await makeEmployee();
+    const rule = { punchRule: 'Fixed location', punchLocation: { lat: 28.627, lng: 77.373, label: 'Sector 62, Noida' }, punchRadius: 150 };
+    for (const e of [far, near]) {
+      const saved = await api(hr).patch(`/erp/employees/${e.code}`, rule);
+      expect(saved.status).toBe(200);
+      expect(saved.body.data.employee).toMatchObject(rule);
+    }
+    expect((await api(hr).patch(`/erp/employees/${near.code}`, { punchRadius: 5 })).status).toBe(422);
+
+    const { token: farToken } = await loginAs('employee', { employee: { code: far.code, name: far.name } });
+    const farIn = await api(farToken).post('/erp/me/punch/in', { mode: 'Site', location: { lat: 28.637, lng: 77.373, accuracy: 20 } });
+    expect(farIn.body.data.inCheck).toMatchObject({ status: 'Out of range', site: 'Sector 62, Noida', radiusM: 150 });
+    expect(farIn.body.data.inCheck.distanceM).toBeGreaterThan(1000);
+    expect(farIn.body.data.review).toBe('Pending');
+
+    const date = nowIst().date;
+    const Att = registry.get('attendance')!.model;
+    expect((await Att.findOne({ employeeId: far.code, date }).lean<Record<string, any>>())?.geoReview).toBe('Pending');
+    const rejected = await api(hr).put(`/erp/employees/${far.code}/punches/${date}/review`, { decision: 'Rejected', note: 'Not at site' });
+    expect(rejected.status).toBe(200);
+    const farAtt = await Att.findOne({ employeeId: far.code, date }).lean<Record<string, any>>();
+    expect(farAtt).toMatchObject({ geoReview: 'Rejected', status: 'Absent', geoReviewNote: 'Not at site' });
+
+    const { token: nearToken } = await loginAs('employee', { employee: { code: near.code, name: near.name } });
+    const nearIn = await api(nearToken).post('/erp/me/punch/in', { mode: 'Office', location: { lat: 28.6286, lng: 77.373, accuracy: 60 } });
+    expect(nearIn.body.data.inCheck.status).toBe('In range');
+    expect(nearIn.body.data.review).toBeUndefined();
+    expect((await api(hr).put(`/erp/employees/${near.code}/punches/${date}/review`, { decision: 'Approved' })).status).toBe(409);
+    const nearOut = await api(nearToken).post('/erp/me/punch/out', { locationError: 'denied' });
+    expect(nearOut.body.data).toMatchObject({ outCheck: { status: 'No location' }, review: 'Pending' });
+    expect((await api(nearToken).post('/erp/me/punch/undo-out')).body.data.review).toBeUndefined();
+  });
+
+  it('builds one day view (punch, stops, distance) shared by the ERP and the app', async () => {
+    const emp = await makeEmployee();
+    const { token } = await loginAs('employee', { employee: { code: emp.code, name: emp.name } });
+    const { token: hr } = await loginAs('hr');
+    await api(hr).put(`/erp/employees/${emp.code}/tracking`, { on: true });
+    expect((await api(token).get('/erp/me/location/config')).body.data).toMatchObject({ tracking: true, punchedIn: false, shouldTrack: false, intervalSec: 300 });
+    await api(token).post('/erp/me/punch/in', { mode: 'Field Visit', location: { lat: 28.6, lng: 77.3, accuracy: 10 } });
+    expect((await api(token).get('/erp/me/location/config')).body.data.shouldTrack).toBe(true);
+
+    const at = (minsAgo: number) => new Date(Date.now() - minsAgo * 60000).toISOString();
+    const pings = [
+      ...[50, 45, 40, 35].map((m) => ({ lat: 28.6, lng: 77.3, accuracy: 15, at: at(m), source: 'app' as const, battery: 80 })),
+      { lat: 28.61, lng: 77.31, accuracy: 20, at: at(30), source: 'app' as const },
+      { lat: 28.62, lng: 77.32, accuracy: 20, at: at(25), source: 'app' as const },
+      { lat: 28.9, lng: 77.6, accuracy: 900, at: at(22), source: 'app' as const },
+      { lat: 28.63, lng: 77.33, accuracy: 20, at: at(20), source: 'app' as const },
+    ];
+    expect((await api(token).post('/erp/me/location', { pings })).body.data.accepted).toBe(pings.length);
+
+    const date = nowIst().date;
+    const mine = await api(token).get(`/erp/me/location/day?date=${date}`);
+    expect(mine.status).toBe(200);
+    const day = mine.body.data;
+    expect(day.punch).toMatchObject({ mode: 'Field Visit', inLoc: { lat: 28.6, lng: 77.3 }, out: null });
+    expect(day.pings).toHaveLength(pings.length);
+    expect(day.stops).toHaveLength(1);
+    expect(day.stops[0]).toMatchObject({ minutes: 15, pings: 4, address: null });
+    expect(day.summary.distanceKm).toBeGreaterThan(3);
+    expect(day.summary.distanceKm).toBeLessThan(6);
+    expect(day.path).toHaveLength(pings.length - 1);
+
+    const hrView = await api(hr).get(`/erp/employees/${emp.code}/location/day?date=${date}`);
+    expect(hrView.body.data.summary).toEqual(day.summary);
+    expect((await api(hr).get(`/erp/employees/${emp.code}/location/dates?from=${date}&to=${date}`)).body.data).toEqual([{ date, pings: pings.length, punched: true }]);
+    expect((await api(token).get(`/erp/employees/${emp.code}/location/day?date=${date}`)).status).toBe(403);
+    expect((await api(token).get('/erp/maps/config')).body.data).toMatchObject({ browserKey: null, addresses: false });
   });
 });

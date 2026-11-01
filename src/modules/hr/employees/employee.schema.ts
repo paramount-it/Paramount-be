@@ -50,6 +50,12 @@ const fields = {
   uan: opt(z.string().regex(/^\d{12}$/, 'UAN must be 12 digits')),
   pfApplicable: opt(z.enum(['Yes', 'No'])), pfNo: text(40), esicApplicable: opt(z.enum(['Yes', 'No'])), esic: text(30), file: text(60),
   locationTracking: opt(z.boolean()),
+  punchRule: opt(z.enum(['Anywhere', 'Fixed location'])),
+  punchLocation: z
+    .object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), label: z.string().trim().max(300).optional() })
+    .nullable()
+    .optional(),
+  punchRadius: optionalNumber({ min: 25, max: 5000 }),
 };
 
 const login = {

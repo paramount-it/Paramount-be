@@ -4,8 +4,8 @@ import type { FieldDef, RegisterMeta } from '../../../core/crud/fields.js';
 export const correctiveMeta: RegisterMeta = {"module":"safety_corrective","path":"/safety/corrective","prefix":"CA","title":"Corrective Actions","dateKey":"due"};
 
 export const correctiveFields: FieldDef[] = [
-  {"key":"reference","label":"Reference (Incident / Inspection)","type":"text"},
   {"key":"site","label":"Site","type":"select","ref":"SITE_SHORT"},
+  {"key":"reference","label":"Reference (Incident / Inspection)","type":"text"},
   {"key":"action","label":"Action","type":"textarea","required":true},
   {"key":"owner","label":"Owner","type":"text"},
   {"key":"due","label":"Due Date","type":"date"},
