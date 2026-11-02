@@ -9,6 +9,7 @@ import { recordAudit } from '../audit/audit.service.js';
 import { notify } from '../notifications/notification.service.js';
 import { loadSnapshot } from '../../seed/snapshot.js';
 import { nowIst } from '../hr/time.js';
+import { leadsRegister } from '../marketing/leads/leads.register.js';
 import { CMS_SECTIONS, ContentVersion, Enquiry, SiteContent } from './cms.model.js';
 
 type Content = Record<string, unknown>;
@@ -146,11 +147,50 @@ export interface EnquiryInput {
   message?: string;
 }
 
+/** Website "Project type" → Marketing Lead "Interest"; unmatched types stay in the lead notes only. */
+const LEAD_INTEREST: Record<string, string> = {
+  'Commercial Interior Fit-Out': 'Interior Fit-Out',
+  'Corporate Office': 'Commercial Interiors',
+  Healthcare: 'Healthcare',
+  Hospitality: 'Hospitality',
+  Education: 'Education',
+  'Construction / Finishing Works': 'Construction',
+};
+
+type EnquiryDoc = InstanceType<typeof Enquiry>;
+
+/** Creates the Marketing Lead for an enquiry once; returns the lead code. */
+export async function leadFromEnquiry(e: EnquiryDoc): Promise<string> {
+  if (e.leadCode) return e.leadCode;
+  const notes = [
+    `Website enquiry ${e.code}`,
+    e.projectType && `Project type: ${e.projectType}`,
+    e.requirement && `Requirement: ${e.requirement}`,
+    `Email: ${e.email}`,
+    e.message && `Message: ${e.message}`,
+  ].filter(Boolean).join('\n');
+  const lead = await leadsRegister.service.create({
+    date: e.date, company: e.company || e.name, contact: e.name, phone: e.phone, email: e.email,
+    source: 'Website', interest: LEAD_INTEREST[e.projectType ?? ''], location: e.location, notes, status: 'New',
+    enquiryCode: e.code,
+  }, { system: true, source: 'website' });
+  await Enquiry.updateOne({ _id: e._id }, { $set: { leadCode: lead.id } });
+  return lead.id as string;
+}
+
 export async function submitEnquiry(input: EnquiryInput, meta: { ip?: string; userAgent?: string }) {
   const dupe = await Enquiry.exists({ email: input.email, message: input.message ?? '', createdAt: { $gt: new Date(Date.now() - 10 * 60_000) } });
   if (dupe) return { received: true };
   const e = await Enquiry.create({ ...input, code: await nextCode('ENQ', undefined, 2), date: nowIst().date, status: 'New', ip: meta.ip, userAgent: meta.userAgent?.slice(0, 300) });
-  await notify({ title: 'New website enquiry', message: `${e.name}${e.company ? ` · ${e.company}` : ''} — ${e.projectType ?? 'General'}`, category: 'Website', link: '/website', roles: ['super_admin', 'marketing'] });
+  const leadCode = await leadFromEnquiry(e).catch((err) => {
+    logger.error({ err, enquiry: e.code }, 'Could not create marketing lead from website enquiry');
+    return undefined;
+  });
+  await notify({
+    title: 'New website enquiry',
+    message: `${e.name}${e.company ? ` · ${e.company}` : ''} — ${e.projectType ?? 'General'}${leadCode ? ` · Lead ${leadCode}` : ''}`,
+    category: 'Website', link: leadCode ? '/marketing/leads' : '/website', roles: ['super_admin', 'marketing'],
+  });
   return { received: true, reference: e.code };
 }
 
@@ -162,7 +202,16 @@ export async function listEnquiries(q: { page: number; limit: number; status?: s
     Enquiry.find(f).select('-ip -userAgent').sort({ date: -1, createdAt: -1 }).skip((q.page - 1) * q.limit).limit(q.limit),
     Enquiry.countDocuments(f),
   ]);
-  return { items: items.map((d) => d.toJSON()), total };
+  const codes = items.map((d) => d.leadCode).filter(Boolean);
+  const leads = codes.length ? await leadsRegister.model.find({ code: { $in: codes }, deletedAt: null }, { code: 1, status: 1, owner: 1 }).lean<{ code: string; status?: string; owner?: string }[]>() : [];
+  const byCode = new Map(leads.map((l) => [l.code, l]));
+  return {
+    items: items.map((d) => {
+      const lead = d.leadCode ? byCode.get(d.leadCode) : undefined;
+      return { ...d.toJSON(), leadStatus: lead?.status ?? null, leadOwner: lead?.owner ?? null };
+    }),
+    total,
+  };
 }
 
 export async function updateEnquiry(code: string, patch: { status?: string; notes?: string }, ctx: Ctx) {

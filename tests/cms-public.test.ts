@@ -32,6 +32,31 @@ describe('CMS and public API', () => {
     expect(bad.status).toBe(422);
   });
 
+  it('turns each enquiry into a marketing lead the marketing team can see', async () => {
+    const r = await request(getApp()).post('/api/v1/public/enquiries')
+      .send({ name: 'Ravi Kumar', email: 'ravi@example.com', phone: '+91 98100 55555', projectType: 'Corporate Office', location: 'Noida', message: 'Office fit-out, 8,000 sq ft' });
+    expect(r.status).toBe(201);
+    const enquiry = await Enquiry.findOne({ code: r.body.data.reference }).lean();
+    expect(enquiry?.leadCode).toMatch(/^LD-/);
+
+    const { token: mkt } = await loginAs('marketing');
+    const lead = await api(mkt).get(`/erp/marketing/leads/${enquiry!.leadCode}`);
+    expect(lead.status).toBe(200);
+    expect(lead.body.data).toMatchObject({
+      source: 'Website', status: 'New', company: 'Ravi Kumar', contact: 'Ravi Kumar', phone: '+91 98100 55555',
+      interest: 'Commercial Interiors', location: 'Noida', enquiryCode: r.body.data.reference, email: 'ravi@example.com',
+    });
+    expect(lead.body.data.notes).toContain('Office fit-out, 8,000 sq ft');
+    await api(mkt).patch(`/erp/marketing/leads/${enquiry!.leadCode}`, { enquiryCode: 'ENQ-HACK' });
+    expect((await api(mkt).get(`/erp/marketing/leads/${enquiry!.leadCode}`)).body.data.enquiryCode).toBe(r.body.data.reference);
+
+    await api(mkt).patch(`/erp/marketing/leads/${enquiry!.leadCode}`, { status: 'Site Visit', owner: 'Neha' });
+    const { token } = await loginAs('super_admin');
+    const list = await api(token).get('/erp/cms/enquiries?limit=50');
+    const row = list.body.data.find((e: { id: string }) => e.id === r.body.data.reference);
+    expect(row).toMatchObject({ leadCode: enquiry!.leadCode, leadStatus: 'Site Visit', leadOwner: 'Neha' });
+  });
+
   it('stores enquiries, silently drops honeypot bots and rate limits', async () => {
     const body = { name: 'Asha Verma', email: 'asha@example.com', phone: '+91 98100 12345', projectType: 'Healthcare', message: 'Need a quote' };
     const r = await request(getApp()).post('/api/v1/public/enquiries').send(body);

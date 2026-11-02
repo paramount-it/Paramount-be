@@ -49,6 +49,8 @@ const enquirySchema = new mongoose.Schema({
   date: { type: String, required: true },
   status: { type: String, enum: ENQUIRY_STATUSES, default: 'New' },
   notes: String,
+  /** Marketing lead created from this enquiry. */
+  leadCode: String,
   ip: String,
   userAgent: String,
 });

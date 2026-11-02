@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { api, loginAs, makeEmployee } from './helpers.js';
 import { addMonths, nowIst } from '../src/modules/hr/time.js';
 import { annualTax, structure, attendanceSummary } from '../src/modules/hr/payroll/payroll.engine.js';
@@ -195,6 +195,9 @@ describe('employees, punches, leave and payroll', () => {
   });
 
   it('builds one day view (punch, stops, distance) shared by the ERP and the app', async () => {
+    // Pings go back 50 minutes; pin the clock to midday IST so they never cross into yesterday.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${nowIst().date}T12:00:00+05:30`) });
+    onTestFinished(() => { vi.useRealTimers(); });
     const emp = await makeEmployee();
     const { token } = await loginAs('employee', { employee: { code: emp.code, name: emp.name } });
     const { token: hr } = await loginAs('hr');
