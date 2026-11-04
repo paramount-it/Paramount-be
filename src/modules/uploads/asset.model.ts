@@ -3,7 +3,7 @@ import { basePlugin, type BaseFields } from '../../core/db/basePlugin.js';
 
 const assetSchema = new mongoose.Schema({
   publicId: { type: String, required: true },
-  resourceType: { type: String, enum: ['image', 'raw'], required: true },
+  resourceType: { type: String, enum: ['image', 'raw', 'video'], required: true },
   deliveryType: { type: String, enum: ['upload', 'authenticated'], required: true },
   visibility: { type: String, enum: ['public', 'private'], required: true },
   url: String,

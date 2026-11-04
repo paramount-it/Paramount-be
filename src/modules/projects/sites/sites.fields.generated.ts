@@ -7,7 +7,7 @@ export const sitesFields: FieldDef[] = [
   {"key":"name","label":"Site Name","type":"text","required":true},
   {"key":"project","label":"Project","type":"select","ref":"PROJECT_NAMES"},
   {"key":"location","label":"Location","type":"select","required":true,"ref":"SITE_NAMES"},
-  {"key":"manager","label":"Site Manager","type":"text","ref":"STAFF","staff":{"idKey":"managerId","roles":["Site Manager","Super Admin"]}},
+  {"key":"manager","label":"Site Manager","type":"text","ref":"STAFF","staff":{"idKey":"managerId","roles":["Site Manager","Operation Manager","Super Admin"]}},
   {"key":"managerId","label":"Site Manager (employee)","type":"text"},
   {"key":"supervisor","label":"Site Supervisor","type":"text","ref":"STAFF","staff":{"idKey":"supervisorId","roles":["Site Supervisor","Safety & Site Supervisor","Site & Store In-charge","Site Engineer"]}},
   {"key":"supervisorId","label":"Site Supervisor (employee)","type":"text"},

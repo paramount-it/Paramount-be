@@ -46,6 +46,51 @@ export async function uploadAsset(file: Express.Multer.File | undefined, opts: {
   return present(asset.toObject());
 }
 
+const VIDEO_FORMATS = ['mp4', 'webm', 'mov', 'm4v'];
+const videoFolder = (module: string) => `${env.CLOUDINARY_FOLDER}/${module}/videos`;
+
+/** Signs one direct browser → Cloudinary upload, so large videos never pass through the API's memory. */
+export function signVideoUpload(module: string) {
+  if (!cloudinaryEnabled) throw ApiError.unavailable('File storage is not configured');
+  const params = { timestamp: Math.floor(Date.now() / 1000), folder: videoFolder(module), allowed_formats: VIDEO_FORMATS.join(',') };
+  const cfg = cloudinary.config();
+  return {
+    ...params,
+    signature: cloudinary.utils.api_sign_request(params, cfg.api_secret!),
+    apiKey: cfg.api_key,
+    uploadUrl: `https://api.cloudinary.com/v1_1/${cfg.cloud_name}/video/upload`,
+    maxBytes: env.VIDEO_MAX_MB * 1024 * 1024,
+    formats: VIDEO_FORMATS,
+  };
+}
+
+/** Records a signed direct upload after checking it really is a video in our folder and within the size limit. */
+export async function registerVideo(input: { module: string; publicId: string; name?: string }, ctx: Ctx) {
+  if (!cloudinaryEnabled) throw ApiError.unavailable('File storage is not configured');
+  if (!input.publicId.startsWith(`${videoFolder(input.module)}/`)) throw ApiError.badRequest('Unknown upload');
+  const res = await cloudinary.api.resource(input.publicId, { resource_type: 'video' }).catch(() => null);
+  if (!res) throw ApiError.badRequest('Upload not found — try again');
+  const discard = () => cloudinary.uploader.destroy(input.publicId, { resource_type: 'video', invalidate: true }).catch(() => undefined);
+  if (res.bytes > env.VIDEO_MAX_MB * 1024 * 1024) {
+    await discard();
+    throw ApiError.badRequest(`Videos can be at most ${env.VIDEO_MAX_MB} MB`);
+  }
+  if (!VIDEO_FORMATS.includes(String(res.format).toLowerCase())) {
+    await discard();
+    throw new ApiError(415, 'UNSUPPORTED_FILE', `Only ${VIDEO_FORMATS.join(', ').toUpperCase()} videos are allowed`);
+  }
+  const existing = await Asset.findOne({ publicId: res.public_id, resourceType: 'video', deletedAt: null }).lean();
+  if (existing) return present(existing);
+  const asset = await Asset.create({
+    code: await nextCode('AST', undefined, 6), publicId: res.public_id, resourceType: 'video', deliveryType: 'upload', visibility: 'public',
+    url: res.secure_url, format: res.format, mime: `video/${res.format === 'mov' ? 'quicktime' : res.format}`, bytes: res.bytes,
+    width: res.width, height: res.height, originalName: input.name ? safeName(input.name) : undefined,
+    module: input.module, ownerId: ctx.user?.id, createdBy: ctx.user?.id,
+  });
+  await recordAudit({ user: ctx.user, module: input.module, action: 'Uploaded video', entity: asset.code, detail: asset.originalName ?? undefined, ip: ctx.ip, requestId: ctx.requestId });
+  return present(asset.toObject());
+}
+
 function present(a: Record<string, any>) {
   return { id: a.code, name: a.originalName, mime: a.mime, bytes: a.bytes, width: a.width, height: a.height, module: a.module, visibility: a.visibility, url: a.url };
 }

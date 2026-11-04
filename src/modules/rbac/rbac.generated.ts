@@ -76,11 +76,12 @@ export const MODULES: Record<string, string> = {
   "marketing_followups": "Client Follow-ups"
 };
 
-export const ROLE_KEYS = ["super_admin","project_coordinator","site_manager","site_supervisor","safety","hr","accounts","marketing","employee"] as const;
+export const ROLE_KEYS = ["super_admin","operation_manager","project_coordinator","site_manager","site_supervisor","safety","hr","accounts","marketing","employee"] as const;
 export type RoleKey = (typeof ROLE_KEYS)[number];
 
 export const ROLE_LABELS: Record<string, string> = {
   "super_admin": "Super Admin",
+  "operation_manager": "Operation Manager",
   "project_coordinator": "Project Coordinator",
   "site_manager": "Site Manager",
   "site_supervisor": "Site Supervisor",
@@ -643,6 +644,263 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, Record<string, PermissionS
       "edit": true,
       "delete": true,
       "approve": true,
+      "export": true
+    }
+  },
+  "operation_manager": {
+    "dashboard": {
+      "view": true,
+      "export": true
+    },
+    "approvals": {
+      "view": true,
+      "approve": true
+    },
+    "projects": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "export": true
+    },
+    "sites": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "export": true
+    },
+    "tasks": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "work_schedule": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "project_reviews": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "coordination": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "drawings": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "export": true
+    },
+    "contractors": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "vendors": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "export": true
+    },
+    "manpower": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "labour_register": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "equipment": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "site_operations": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "site_issues": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "quality": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "housekeeping": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "measurements": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "budget_cost": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "materials": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "export": true
+    },
+    "inventory": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "material_requests": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "stock_reports": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "purchase": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "receiving": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "wastage": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "safety_inspections": {
+      "view": true,
+      "export": true
+    },
+    "safety_permits": {
+      "view": true,
+      "approve": true,
+      "export": true
+    },
+    "safety_incidents": {
+      "view": true,
+      "export": true
+    },
+    "safety_corrective": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "client_billing": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "export": true
+    },
+    "contractor_billing": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "accounts_expenses": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "accounts_tada": {
+      "view": true,
+      "approve": true,
+      "export": true
+    },
+    "employees": {
+      "view": true,
+      "export": true
+    },
+    "attendance": {
+      "view": true,
+      "export": true
+    },
+    "leave": {
+      "view": true,
+      "approve": true,
+      "export": true
+    },
+    "reports": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "approve": true,
+      "export": true
+    },
+    "documents": {
+      "view": true,
+      "create": true,
+      "edit": true,
+      "export": true
+    },
+    "notifications": {
+      "view": true,
+      "create": true,
+      "edit": true,
       "export": true
     }
   },

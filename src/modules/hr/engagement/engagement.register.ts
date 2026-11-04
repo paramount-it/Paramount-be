@@ -23,7 +23,7 @@ export async function audienceFor(audience: string | undefined): Promise<Pick<No
     case 'Accounts': return { roles: ['super_admin', 'accounts'] };
     case 'Safety': return { roles: ['super_admin', 'safety'] };
     case 'Site Team':
-      return { roles: ['super_admin', 'site_manager', 'site_supervisor', 'safety'], users: await usersByPosting(false) };
+      return { roles: ['super_admin', 'operation_manager', 'site_manager', 'site_supervisor', 'safety'], users: await usersByPosting(false) };
     case 'Head Office':
       return { roles: ['super_admin', 'hr', 'accounts', 'marketing'], users: await usersByPosting(true) };
     default: return {};

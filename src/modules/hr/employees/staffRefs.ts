@@ -5,7 +5,7 @@ import { Employee } from './employee.model.js';
 type Doc = Record<string, any>;
 
 /** Role labels allowed per position; the ERP's data/staffRoles.js holds the same lists. */
-export const MANAGER_ROLES = ['Site Manager', 'Super Admin'];
+export const MANAGER_ROLES = ['Site Manager', 'Operation Manager', 'Super Admin'];
 export const COORDINATOR_ROLES = ['Project Coordinator'];
 
 /** Employee statuses that can still be assigned to a position. */

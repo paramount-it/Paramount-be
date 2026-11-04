@@ -52,6 +52,8 @@ const schema = z.object({
   CLOUDINARY_API_SECRET: z.string().optional().default(''),
   CLOUDINARY_FOLDER: z.string().default('paramount'),
   UPLOAD_MAX_MB: z.coerce.number().positive().max(50).default(10),
+  /** Website videos go browser → Cloudinary directly; 100 MB is Cloudinary's single-request limit. */
+  VIDEO_MAX_MB: z.coerce.number().positive().max(100).default(100),
 
   /** Server-side Google key (Geocoding + Roads APIs). Empty = no street addresses / road snapping. */
   GOOGLE_MAPS_SERVER_KEY: z.string().optional().default(''),

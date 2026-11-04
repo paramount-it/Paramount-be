@@ -5,10 +5,13 @@ import { connectDb, disconnectDb } from './config/db.js';
 import { closeRedis, getRedis } from './config/redis.js';
 import { closeQueues } from './core/queue/queue.js';
 import { createApp } from './app.js';
+import { seedRoles } from './modules/rbac/rbac.service.js';
 
 async function main() {
   await connectDb();
   getRedis();
+  // Inserts roles added since the last deploy; existing roles keep their edited permissions.
+  await seedRoles();
   const server = createServer(createApp());
   server.headersTimeout = 30_000;
   server.requestTimeout = 60_000;

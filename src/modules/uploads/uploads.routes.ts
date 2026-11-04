@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { validate } from '../../core/middleware/validate.js';
 import { uploadSingle } from '../../core/middleware/upload.js';
@@ -9,7 +9,7 @@ import { zCode } from '../../core/http/zod.js';
 import { ctxOf } from '../../core/crud/register.js';
 import { can } from '../rbac/rbac.service.js';
 import { MODULES } from '../rbac/rbac.generated.js';
-import { deleteAsset, getAsset, uploadAsset } from './uploads.service.js';
+import { deleteAsset, getAsset, registerVideo, signVideoUpload, uploadAsset } from './uploads.service.js';
 
 export const uploadsRouter = Router();
 
@@ -27,6 +27,29 @@ uploadsRouter.post(
     if (!allowed) throw ApiError.forbidden();
     if (visibility === 'public' && !(await can(req.user, 'website', 'edit'))) throw ApiError.forbidden('Only website editors can upload public files');
     created(res, await uploadAsset(req.file, { module, visibility }, ctxOf(req)));
+  },
+);
+
+const websiteEditor = async (req: Request) => {
+  if (!(await can(req.user, 'website', 'edit'))) throw ApiError.forbidden('Only website editors can upload videos');
+};
+
+uploadsRouter.post(
+  '/video/sign',
+  rateLimit({ name: 'upload', windowSec: 3600, max: 200, key: (req) => req.user!.id }),
+  async (req, res) => {
+    await websiteEditor(req);
+    ok(res, signVideoUpload('website'));
+  },
+);
+
+uploadsRouter.post(
+  '/video',
+  validate({ body: z.object({ publicId: z.string().min(1).max(300), name: z.string().max(200).optional() }) }),
+  async (req, res) => {
+    await websiteEditor(req);
+    const { publicId, name } = req.body as { publicId: string; name?: string };
+    created(res, await registerVideo({ module: 'website', publicId, name }, ctxOf(req)));
   },
 );
 
