@@ -12,6 +12,11 @@ export function getRedis(): Redis {
   return client;
 }
 
+/** False while the connection is down, so optional uses (cache, rate limits) skip Redis instead of queueing behind reconnects. */
+export function redisOnline(): boolean {
+  return !['reconnecting', 'close', 'end'].includes(getRedis().status);
+}
+
 /** Tests inject an in-memory implementation (ioredis-mock). */
 export function setRedis(r: Redis): void {
   client = r;

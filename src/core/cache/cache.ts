@@ -1,8 +1,9 @@
-import { getRedis } from '../../config/redis.js';
+import { getRedis, redisOnline } from '../../config/redis.js';
 import { logger } from '../../config/logger.js';
 
 /** Read-through cache. Keys are grouped under tags so a publish/update can drop every dependent key at once. */
 export async function cached<T>(key: string, ttlSec: number, load: () => Promise<T>, tags: string[] = []): Promise<T> {
+  if (!redisOnline()) return load();
   const redis = getRedis();
   try {
     const hit = await redis.get(`c:${key}`);

@@ -1,5 +1,5 @@
 import type { Request, RequestHandler } from 'express';
-import { getRedis } from '../../config/redis.js';
+import { getRedis, redisOnline } from '../../config/redis.js';
 import { logger } from '../../config/logger.js';
 import { ApiError } from '../http/ApiError.js';
 
@@ -17,6 +17,7 @@ export function rateLimit({ name, windowSec, max, key }: Options): RequestHandle
     const who = key ? key(req) : req.ip || 'unknown';
     const bucket = Math.floor(Date.now() / 1000 / windowSec);
     const redisKey = `rl:${name}:${who}:${bucket}`;
+    if (!redisOnline()) return next();
     try {
       const redis = getRedis();
       const count = await redis.incr(redisKey);
