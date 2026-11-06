@@ -10,12 +10,13 @@ import { seedRoles } from './modules/rbac/rbac.service.js';
 async function main() {
   await connectDb();
   getRedis();
-  // Inserts roles added since the last deploy; existing roles keep their edited permissions.
-  await seedRoles();
   const server = createServer(createApp());
   server.headersTimeout = 30_000;
   server.requestTimeout = 60_000;
   server.listen(env.PORT, () => logger.info(`API listening on http://localhost:${env.PORT}`));
+  // Inserts roles added since the last deploy (existing roles keep their edited permissions); runs after
+  // listen so a cold start isn't delayed.
+  seedRoles().catch((err) => logger.error({ err }, 'Role sync failed'));
 
   let closing = false;
   const shutdown = async (signal: string) => {

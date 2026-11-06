@@ -26,11 +26,11 @@ const schema = z.object({
   ACCESS_TOKEN_TTL: z.string().regex(/^\d+[smhd]$/).default('15m'),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(60).default(7),
   COOKIE_SECURE: bool,
-  /** Roles that must enter an emailed code after their password (comma-separated role keys, `*` = everyone, empty = nobody). */
+  /** Roles that must enter an emailed code after their password (comma-separated role keys, `*` = everyone, empty or `none` = nobody). */
   LOGIN_OTP_ROLES: z
     .string()
     .default('*')
-    .transform((s) => s.split(',').map((r) => r.trim()).filter(Boolean)),
+    .transform((s) => s.split(',').map((r) => r.trim()).filter((r) => r && r.toLowerCase() !== 'none')),
 
   SMTP_HOST: z.string().default('smtp.gmail.com'),
   SMTP_PORT: z.coerce.number().int().positive().default(465),
