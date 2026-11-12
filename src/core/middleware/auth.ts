@@ -7,7 +7,7 @@ import { User } from '../../modules/users/user.model.js';
 import type { AuthUser } from '../../modules/auth/auth.types.js';
 import { can } from '../../modules/rbac/rbac.service.js';
 import type { Action } from '../../modules/rbac/rbac.generated.js';
-import { expandSites } from '../../modules/projects/siteAliases.js';
+import { assignedSites } from '../../modules/projects/siteAliases.js';
 
 const stateKey = (id: string) => `auth:user:${id}`;
 
@@ -18,9 +18,10 @@ export async function loadAuthUser(id: string): Promise<AuthUser | null> {
   if (hit) return JSON.parse(hit) as AuthUser;
   const u = await User.findOne({ code: id, deletedAt: null }).lean();
   if (!u) return null;
+  const scope = await assignedSites(u.sites ?? [], u.employeeId);
   const state: AuthUser = {
     id: u.code, email: u.email, name: u.name, role: u.role, employeeId: u.employeeId, employeeName: u.employeeName,
-    sites: await expandSites(u.sites ?? []), tv: u.tokenVersion, status: u.status,
+    sites: scope.sites, blocks: scope.blocks, tv: u.tokenVersion, status: u.status,
   };
   await redis.set(stateKey(id), JSON.stringify(state), 'EX', 60).catch(() => undefined);
   return state;

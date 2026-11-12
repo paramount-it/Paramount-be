@@ -47,6 +47,8 @@ export interface RegisterOptions extends RegisterMeta {
   extraFields?: { zod?: ZodRawShape; mongoose?: mongoose.SchemaDefinition; readOnly?: string[] };
   /** Field holding the employee name; users without edit/approve rights only see and create their own rows. */
   ownerField?: string;
+  /** Field naming the row's site when there is no `site` field (defaults to `project`); site-scoped roles only see their own. An explicit field matches the user's `blocks`. */
+  siteField?: string;
   /** Text fields searched by ?q= (defaults to all text/select fields). */
   searchKeys?: string[];
   hooks?: RegisterHooks;
@@ -103,6 +105,9 @@ function createService(opts: RegisterOptions, model: Model<any>, statusOptions: 
   const searchKeys = (opts.searchKeys ?? opts.fields.filter((f) => ['text', 'textarea', 'select'].includes(f.type) && !f.sensitive).map((f) => f.key)).map(sk);
   const sortable = new Set(['createdAt', 'updatedAt', 'code', ...opts.fields.map((f) => f.key)]);
   const hasSite = opts.fields.some((f) => f.key === 'site');
+  /** Where a register without a `site` field records its site: an explicit field, else its project. */
+  const altSiteKey = hasSite ? undefined : opts.siteField ?? (opts.fields.some((f) => f.key === 'project') ? 'project' : undefined);
+  const siteScoped = (u?: AuthUser): u is AuthUser => !!u && u.role !== SUPER_ADMIN && SITE_SCOPED_ROLES.has(u.role) && u.sites.length > 0;
   const { module, title } = opts;
 
   const encrypt = (d: Doc) => {
@@ -135,7 +140,10 @@ function createService(opts: RegisterOptions, model: Model<any>, statusOptions: 
     const f: Doc = { deletedAt: null };
     const u = ctx.user;
     if (!u || ctx.system) return f;
-    if (hasSite && u.role !== SUPER_ADMIN && SITE_SCOPED_ROLES.has(u.role) && u.sites.length) f.site = { $in: u.sites };
+    if (siteScoped(u)) {
+      if (hasSite) f.site = { $in: u.sites };
+      else if (altSiteKey) f.$and = [{ [sk(altSiteKey)]: { $in: opts.siteField ? u.blocks ?? u.sites : u.sites } }];
+    }
     if (await ownOnly(u)) f[opts.ownerField!] = u.employeeName ?? '__none__';
     return f;
   }
@@ -208,7 +216,8 @@ function createService(opts: RegisterOptions, model: Model<any>, statusOptions: 
         data[opts.ownerField!] = ctx.user!.employeeName;
         if (ownerIdKey) delete data[ownerIdKey];
       }
-      if (ctx.user && !ctx.system && hasSite && SITE_SCOPED_ROLES.has(ctx.user.role) && ctx.user.sites.length && data.site && !ctx.user.sites.includes(data.site)) {
+      const siteValue = hasSite ? data.site : altSiteKey === 'project' ? data.project : undefined;
+      if (!ctx.system && siteScoped(ctx.user) && siteValue && !ctx.user.sites.includes(siteValue)) {
         throw ApiError.forbidden('You can only add records for your assigned sites');
       }
       await checkDecision(null, data, ctx);

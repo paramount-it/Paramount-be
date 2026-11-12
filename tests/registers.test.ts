@@ -358,3 +358,122 @@ describe('register CRUD + RBAC', () => {
     expect(csv.text).toContain(`'=HYPERLINK`);
   });
 });
+
+describe('self-service leave', () => {
+  it('lets any employee apply, list and withdraw their own leave', async () => {
+    const emp = await makeEmployee({ role: 'Accounts' });
+    const { token } = await loginAs('accounts', { employee: { code: emp.code, name: emp.name } });
+
+    const res = await api(token).post('/erp/me/leave', { type: 'CL', from: '2026-12-07', to: '2026-12-08', reason: 'Family function' });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({ type: 'CL', days: 2, status: 'Pending' });
+    const id = res.body.data.id as string;
+
+    expect((await api(token).post('/erp/me/leave', { type: 'CL', from: '2026-12-08', to: '2026-12-08', reason: 'Again' })).status).toBe(409);
+    expect((await api(token).post('/erp/me/leave', { type: 'CL', from: '2026-12-06', to: '2026-12-06', reason: 'Sunday only' })).status).toBe(422);
+
+    let approval: { status: string } | null = null;
+    for (let i = 0; i < 50 && !approval; i++) {
+      await bus.flush();
+      approval = await Approval.findOne({ module: 'leave', entity: id }).lean<{ status: string }>();
+      if (!approval) await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(approval?.status).toBe('Pending');
+
+    expect((await api(token).get('/erp/me/leave')).body.data.map((l: { id: string }) => l.id)).toContain(id);
+    expect((await api(token).get('/erp/me/leave-balance')).body.data.CL.available).toBeGreaterThan(0);
+
+    expect((await api(token).delete(`/erp/me/leave/${id}`)).status).toBe(204);
+    expect((await api(token).get('/erp/me/leave')).body.data.map((l: { id: string }) => l.id)).not.toContain(id);
+  });
+});
+
+describe('self-service grievances', () => {
+  it('lets any employee raise a grievance that only they and HR can see', async () => {
+    const author = await makeEmployee({ role: 'Accounts' });
+    const colleague = await makeEmployee({ role: 'Site Engineer' });
+    const { token } = await loginAs('accounts', { employee: { code: author.code, name: author.name } });
+    const { token: other } = await loginAs('employee', { employee: { code: colleague.code, name: colleague.name } });
+    const { token: hr } = await loginAs('hr');
+
+    const bad = await api(token).post('/erp/me/grievances', { category: 'Salary', subject: 'Hi', details: 'short' });
+    expect(bad.status).toBe(422);
+    const res = await api(token).post('/erp/me/grievances', { category: 'Salary', subject: 'Overtime unpaid', details: 'October overtime is missing from my payslip.' });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({ category: 'Salary', subject: 'Overtime unpaid', status: 'Open' });
+    const id = res.body.data.id as string;
+
+    expect((await api(token).get('/erp/me/grievances')).body.data.map((g: { id: string }) => g.id)).toContain(id);
+    expect((await api(other).get('/erp/me/grievances')).body.data.map((g: { id: string }) => g.id)).not.toContain(id);
+    expect((await api(other).get('/erp/hr-grievances?limit=100')).body.data.map((g: { id: string }) => g.id)).not.toContain(id);
+    const seenByHr = (await api(hr).get('/erp/hr-grievances?limit=100')).body.data.find((g: { id: string }) => g.id === id);
+    expect(seenByHr).toMatchObject({ employee: author.name, routedTo: 'HR' });
+  });
+});
+
+describe('site scoping', () => {
+  it('shows site managers only their assigned projects, sites and dropdowns', async () => {
+    const { token: admin } = await loginAs('super_admin');
+    const lead = await makeEmployee({ role: 'Site Manager' });
+    const [mine, other, managed, done] = ['Scope Mine', 'Scope Other', 'Scope Managed', 'Scope Done'];
+    for (const name of [mine, other, done]) expect((await api(admin).post('/erp/projects', { name, client: 'C', site: `${name} Address` })).status).toBe(201);
+    expect((await api(admin).post('/erp/projects', { name: managed, client: 'C', site: `${managed} Address`, managerId: lead.code })).status).toBe(201);
+    await api(admin).post('/erp/projects', { name: `${done} Closed`, client: 'C', site: `${done} Closed Address`, status: 'Completed' });
+    for (const project of [mine, other, managed]) {
+      expect((await api(admin).post('/erp/budget-cost', { project, head: 'Material', budget: 1000 })).status).toBe(201);
+      expect((await api(admin).post('/erp/sites', { name: `${project} Site`, project, location: project })).status).toBe(201);
+    }
+
+    const { token } = await loginAs('site_manager', { employee: { code: lead.code, name: lead.name }, sites: [mine] });
+    const projectsOf = async (url: string, key: string) => ((await api(token).get(url)).body.data as Array<Record<string, string>>).map((r) => r[key]);
+
+    const budgets = await projectsOf('/erp/budget-cost?limit=100', 'project');
+    expect(budgets).toEqual(expect.arrayContaining([mine, managed]));
+    expect(budgets).not.toContain(other);
+    const sites = await projectsOf('/erp/sites?limit=100', 'name');
+    expect(sites).toEqual(expect.arrayContaining([`${mine} Site`, `${managed} Site`]));
+    expect(sites).not.toContain(`${other} Site`);
+    expect((await api(token).post('/erp/budget-cost', { project: other, head: 'Labour', budget: 5 })).status).toBe(403);
+
+    const lookups = (await api(token).get('/erp/lookups')).body.data;
+    expect(lookups.PROJECT_NAMES).toEqual(expect.arrayContaining([mine, managed]));
+    expect(lookups.PROJECT_NAMES).not.toContain(other);
+    expect(lookups.SITE_SHORT).not.toContain(`${other} Site`);
+
+    const all = (await api(admin).get('/erp/lookups')).body.data;
+    expect(all.PROJECT_NAMES).toEqual(expect.arrayContaining([mine, other, managed]));
+    expect(all.PROJECT_NAMES).not.toContain(`${done} Closed`);
+  });
+
+  it('shows a site supervisor the project and site they supervise', async () => {
+    const { token: admin } = await loginAs('super_admin');
+    const sup = await makeEmployee({ role: 'Site Supervisor' });
+    const [theirs, notTheirs] = ['Sup Project A', 'Sup Project B'];
+    for (const name of [theirs, notTheirs]) expect((await api(admin).post('/erp/projects', { name, client: 'C', site: `${name} Address` })).status).toBe(201);
+    expect((await api(admin).post('/erp/sites', { name: `${theirs} Site`, project: theirs, location: theirs, supervisorId: sup.code })).status).toBe(201);
+    expect((await api(admin).post('/erp/sites', { name: `${notTheirs} Site`, project: notTheirs, location: notTheirs })).status).toBe(201);
+
+    const { token } = await loginAs('site_supervisor', { employee: { code: sup.code, name: sup.name } });
+    const names = async (url: string) => ((await api(token).get(url)).body.data as Array<{ name: string }>).map((r) => r.name);
+    expect(await names('/erp/projects?limit=100')).toEqual([theirs]);
+    expect(await names('/erp/sites?limit=100')).toEqual([`${theirs} Site`]);
+  });
+
+  it('shows only the blocks a supervisor is named on, plus every block of their account project', async () => {
+    const { token: admin } = await loginAs('super_admin');
+    const sup = await makeEmployee({ role: 'Site Supervisor' });
+    const [home, shared] = ['Block Home Project', 'Block Shared Project'];
+    for (const name of [home, shared]) expect((await api(admin).post('/erp/projects', { name, client: 'C', site: `${name} Address` })).status).toBe(201);
+    const site = (name: string, project: string, extra: object = {}) => api(admin).post('/erp/sites', { name, project, location: project, ...extra });
+    await site('Home Block 1', home);
+    await site('Home Block 2', home);
+    await site('Shared Block Mine', shared, { supervisorId: sup.code });
+    await site('Shared Block Theirs', shared);
+
+    const { token } = await loginAs('site_supervisor', { employee: { code: sup.code, name: sup.name }, sites: [home] });
+    const names = ((await api(token).get('/erp/sites?limit=100')).body.data as Array<{ name: string }>).map((r) => r.name).sort();
+    expect(names).toEqual(['Home Block 1', 'Home Block 2', 'Shared Block Mine']);
+    const projects = ((await api(token).get('/erp/projects?limit=100')).body.data as Array<{ name: string }>).map((r) => r.name).sort();
+    expect(projects).toEqual([home, shared]);
+  });
+});

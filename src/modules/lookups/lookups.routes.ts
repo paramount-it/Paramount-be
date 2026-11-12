@@ -2,7 +2,9 @@ import { Router } from 'express';
 import { cached } from '../../core/cache/cache.js';
 import { registry } from '../../core/crud/register.js';
 import { ok } from '../../core/http/respond.js';
+import type { AuthUser } from '../auth/auth.types.js';
 import { Employee } from '../hr/employees/employee.model.js';
+import { SITE_SCOPED_ROLES, SUPER_ADMIN } from '../rbac/rbac.service.js';
 
 export const HEAD_OFFICE = 'Head Office — Krishna Nagar';
 
@@ -53,9 +55,37 @@ export async function loadLookups() {
   };
 }
 
+type Lookups = Awaited<ReturnType<typeof loadLookups>>;
+
+/**
+ * Site dropdowns for one user: completed sites and projects are hidden for everyone, and site-scoped
+ * roles only get their own sites. Edit forms still show a record's existing value.
+ */
+export function lookupsFor(data: Lookups, user?: AuthUser): Lookups {
+  const projects = data.projects as Array<{ name?: string; site?: string; status?: string }>;
+  const closed = new Set<string>();
+  for (const p of projects) if (p.status === 'Completed') [p.name, p.site].forEach((n) => n && closed.add(n));
+  for (const s of data.sites) if (s.status === 'Completed' || (s.project && closed.has(s.project))) closed.add(s.name!);
+
+  const scoped = !!user && user.role !== SUPER_ADMIN && SITE_SCOPED_ROLES.has(user.role) && user.sites.length > 0;
+  const mine = new Set(user?.sites ?? []);
+  const show = (n: string) => !closed.has(n) && (!scoped || mine.has(n));
+
+  return {
+    ...data,
+    PROJECT_NAMES: data.PROJECT_NAMES.filter(show),
+    SITE_NAMES: data.SITE_NAMES.filter((n) => (n === HEAD_OFFICE && !scoped) || show(n)),
+    SITE_SHORT: data.SITE_SHORT.filter(show),
+    ...(scoped ? {
+      projects: data.projects.filter((p) => mine.has(String((p as { name?: unknown }).name))),
+      sites: data.sites.filter((s) => mine.has(s.name!)),
+    } : {}),
+  };
+}
+
 export const lookupsRouter = Router();
 
-lookupsRouter.get('/', async (_req, res) => {
+lookupsRouter.get('/', async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-cache');
-  ok(res, await cached('lookups:v5', 300, loadLookups, ['lookups']));
+  ok(res, lookupsFor(await cached('lookups:v6', 300, loadLookups, ['lookups']), req.user));
 });

@@ -30,6 +30,41 @@ async function loadGroups(): Promise<string[][]> {
   return groups;
 }
 
+type StaffSites = Record<string, { projects: string[]; sites: string[] }>;
+
+/** Employee code → the projects (manager/coordinator) and sites (manager/supervisor) they are named on. */
+async function loadStaffSites(): Promise<StaffSites> {
+  const [projects, sites] = await Promise.all([
+    registry.get('projects')?.model.find({ deletedAt: null }, { _id: 0, name: 1, managerId: 1, coordinatorId: 1 }).lean<Doc[]>() ?? [],
+    registry.get('sites')?.model.find({ deletedAt: null }, { _id: 0, name: 1, managerId: 1, supervisorId: 1 }).lean<Doc[]>() ?? [],
+  ]);
+  const out: StaffSites = {};
+  const add = (rows: Doc[], kind: 'projects' | 'sites') => {
+    for (const r of rows) {
+      for (const id of [r.managerId, r.supervisorId, r.coordinatorId]) {
+        if (typeof id === 'string' && id && typeof r.name === 'string') (out[id] ??= { projects: [], sites: [] })[kind].push(r.name);
+      }
+    }
+  };
+  add(projects as Doc[], 'projects');
+  add(sites as Doc[], 'sites');
+  return out;
+}
+
+/**
+ * A user's scope. `sites`: everything on their account or that they're named on, with every alias, for
+ * records. `blocks`: Sites-register rows only, i.e. all blocks of their account/named projects plus the
+ * individual blocks they're named on.
+ */
+export async function assignedSites(account: string[], employeeId?: string): Promise<{ sites: string[]; blocks: string[] }> {
+  const named = employeeId ? (await cached('site-staff:v2', 300, loadStaffSites, ['lookups']))[employeeId] : undefined;
+  const wholeProjects = await expandSites([...new Set([...account, ...(named?.projects ?? [])])]);
+  return {
+    sites: await expandSites([...new Set([...wholeProjects, ...(named?.sites ?? [])])]),
+    blocks: [...new Set([...wholeProjects, ...(named?.sites ?? [])])],
+  };
+}
+
 /** Every name the given sites are known by (input names are always kept). */
 export async function expandSites(sites: string[]): Promise<string[]> {
   if (!sites.length) return sites;
