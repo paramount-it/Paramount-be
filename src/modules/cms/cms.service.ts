@@ -1,3 +1,7 @@
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Response } from 'express';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { ApiError } from '../../core/http/ApiError.js';
@@ -11,6 +15,41 @@ import { loadSnapshot } from '../../seed/snapshot.js';
 import { nowIst } from '../hr/time.js';
 import { leadsRegister } from '../marketing/leads/leads.register.js';
 import { CMS_SECTIONS, ContentVersion, Enquiry, SiteContent } from './cms.model.js';
+
+const PROFILE_PDF_NAME = 'Paramount_Corporate_Profile.pdf';
+const backendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+/** Resolves the on-disk company profile PDF (env override → backend assets → website build output). */
+export function resolveCompanyProfilePdf(): string | null {
+  const candidates = [
+    env.COMPANY_PROFILE_PDF || '',
+    path.join(backendRoot, 'assets', 'company-profile', PROFILE_PDF_NAME),
+    path.join(backendRoot, '..', 'website', 'company-profile', PROFILE_PDF_NAME),
+  ]
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => (path.isAbsolute(p) ? p : path.resolve(backendRoot, p)));
+
+  for (const file of candidates) {
+    if (existsSync(file) && statSync(file).isFile()) return file;
+  }
+  return null;
+}
+
+/** Streams the latest corporate profile PDF as an attachment. */
+export function streamCompanyProfile(res: Response): void {
+  const file = resolveCompanyProfilePdf();
+  if (!file) {
+    throw ApiError.notFound('Company profile PDF is not available yet. Generate it with pnpm run build:profile in the website folder.');
+  }
+  const { size, mtime } = statSync(file);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Length', String(size));
+  res.setHeader('Last-Modified', mtime.toUTCString());
+  res.setHeader('Content-Disposition', `attachment; filename="${PROFILE_PDF_NAME}"`);
+  res.setHeader('Cache-Control', 'private, max-age=300');
+  createReadStream(file).pipe(res);
+}
 
 type Content = Record<string, unknown>;
 const HISTORY_LIMIT = 50;

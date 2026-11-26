@@ -32,6 +32,10 @@ cmsRouter.get('/versions', authorize('website', 'view'), async (_req, res) => {
   ok(res, await cms.listVersions());
 });
 
+cmsRouter.get('/company-profile', authorize('website', 'view'), async (_req, res) => {
+  cms.streamCompanyProfile(res);
+});
+
 cmsRouter.post('/versions/:version/restore', authorize('website', 'edit'), validate({ params: z.object({ version: z.coerce.number().int().min(1) }) }), async (req, res) => {
   ok(res, await cms.restoreVersion(req.valid.params.version, ctxOf(req)));
 });

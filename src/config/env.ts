@@ -64,6 +64,8 @@ const schema = z.object({
 
   WEBSITE_REVALIDATE_URL: z.string().url().optional().or(z.literal('')),
   REVALIDATE_SECRET: z.string().optional().default(''),
+  /** Absolute or relative path to the latest corporate profile PDF (served from Website CMS). */
+  COMPANY_PROFILE_PDF: z.string().optional().default(''),
 
   SEED_ADMIN_EMAIL: z.string().email().optional().or(z.literal('')),
   SEED_ADMIN_PASSWORD: z.string().optional().default(''),

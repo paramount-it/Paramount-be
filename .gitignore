@@ -4,3 +4,4 @@ dist
 coverage
 backups
 *.log
+assets/company-profile/*.pdf
