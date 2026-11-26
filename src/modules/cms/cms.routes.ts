@@ -32,8 +32,12 @@ cmsRouter.get('/versions', authorize('website', 'view'), async (_req, res) => {
   ok(res, await cms.listVersions());
 });
 
-cmsRouter.get('/company-profile', authorize('website', 'view'), async (_req, res) => {
-  cms.streamCompanyProfile(res);
+cmsRouter.get('/company-profile', authorize('website', 'view'), async (req, res) => {
+  // First download after a CMS publish may rebuild the PDF (Chrome print) — allow several minutes.
+  req.setTimeout(10 * 60 * 1000);
+  res.setTimeout(10 * 60 * 1000);
+  const { streamCompanyProfile } = await import('./companyProfile.js');
+  await streamCompanyProfile(res);
 });
 
 cmsRouter.post('/versions/:version/restore', authorize('website', 'edit'), validate({ params: z.object({ version: z.coerce.number().int().min(1) }) }), async (req, res) => {

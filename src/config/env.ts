@@ -64,8 +64,12 @@ const schema = z.object({
 
   WEBSITE_REVALIDATE_URL: z.string().url().optional().or(z.literal('')),
   REVALIDATE_SECRET: z.string().optional().default(''),
-  /** Absolute or relative path to the latest corporate profile PDF (served from Website CMS). */
+  /** Absolute or relative path to a prebuilt corporate profile PDF (optional override; normally built on demand). */
   COMPANY_PROFILE_PDF: z.string().optional().default(''),
+  /** Path to website/scripts/build-company-profile.mjs (relative to backend root or absolute). */
+  COMPANY_PROFILE_SCRIPT: z.string().optional().default(''),
+  /** Path to website/public (logos + award images used while building the profile PDF). */
+  WEBSITE_PUBLIC_DIR: z.string().optional().default(''),
 
   SEED_ADMIN_EMAIL: z.string().email().optional().or(z.literal('')),
   SEED_ADMIN_PASSWORD: z.string().optional().default(''),

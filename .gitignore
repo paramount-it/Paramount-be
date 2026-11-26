@@ -5,3 +5,6 @@ coverage
 backups
 *.log
 assets/company-profile/*.pdf
+assets/company-profile/*.html
+assets/company-profile/meta.json
+assets/company-profile/content.generated.json

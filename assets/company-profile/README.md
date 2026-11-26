@@ -1,7 +1,13 @@
 # Company profile PDF
 
-Place `Paramount_Corporate_Profile.pdf` here for the ERP **Website CMS → Company profile** download.
+The ERP **Website CMS → Company profile** button builds this PDF from the **published** CMS content.
 
-Running `pnpm run build:profile` in the `website` folder generates the PDF and copies it into this directory.
+- First download after a publish regenerates the PDF (needs Chrome or Edge on the API server).
+- Later downloads reuse the cached PDF until the next CMS publish.
+- Publishing website content also starts a background rebuild.
 
-Override the path with `COMPANY_PROFILE_PDF` in the backend `.env` if needed.
+Optional env (backend `.env`):
+
+- `COMPANY_PROFILE_SCRIPT` — path to `website/scripts/build-company-profile.mjs`
+- `WEBSITE_PUBLIC_DIR` — path to `website/public` (logos + award images)
+- `CHROME_PATH` — Chrome/Edge executable if not in the default location
