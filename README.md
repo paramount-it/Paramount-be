@@ -1,4 +1,4 @@
-# Paramount Constructions — Backend API
+# Paramount Construction — Backend API
 
 Node 20 + TypeScript + Express 5, MongoDB (Mongoose), Redis (cache, sessions, rate limits, BullMQ) and Cloudinary (files).
 Serves the ERP (`/api/v1/erp/*`, authenticated) and the public website (`/api/v1/public/*`, cached).

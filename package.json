@@ -2,7 +2,7 @@
   "name": "paramount-backend",
   "version": "1.0.0",
   "private": true,
-  "description": "Paramount Constructions ERP and website API",
+  "description": "Paramount Construction ERP and website API",
   "type": "module",
   "engines": {
     "node": ">=20"

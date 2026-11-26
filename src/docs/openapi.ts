@@ -82,7 +82,7 @@ export function buildOpenApi() {
 
   return new OpenApiGeneratorV3(registry.definitions).generateDocument({
     openapi: '3.0.3',
-    info: { title: 'Paramount Constructions API', version: '1.0.0', description: 'ERP (/api/v1/erp) and website (/api/v1/public) API.' },
+    info: { title: 'Paramount Construction API', version: '1.0.0', description: 'ERP (/api/v1/erp) and website (/api/v1/public) API.' },
     servers: [{ url: '/' }],
   });
 }
