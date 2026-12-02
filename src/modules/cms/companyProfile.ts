@@ -14,10 +14,12 @@ import { ApiError } from '../../core/http/ApiError.js';
 import { SiteContent } from './cms.model.js';
 
 export const PROFILE_PDF_NAME = 'Paramount_Corporate_Profile.pdf';
+/** Bump when the PDF image recipe or layout changes so a stored Cloudinary copy is rebuilt. */
+const PROFILE_BUILD_REV = 2;
 
 const backendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
-type Meta = { version: number; publishedAt?: string; builtAt: string };
+type Meta = { version: number; publishedAt?: string; builtAt: string; buildRev?: number };
 type ProfilePaths = { dir: string; pdf: string; meta: string; content: string };
 
 let inFlight: Promise<string> | null = null;
@@ -91,7 +93,7 @@ function readMeta(metaPath: string): Meta | null {
 function isFresh(version: number, paths: ProfilePaths): boolean {
   if (!existsSync(paths.pdf)) return false;
   const meta = readMeta(paths.meta);
-  return Boolean(meta && meta.version === version && statSync(paths.pdf).isFile());
+  return Boolean(meta && meta.version === version && meta.buildRev === PROFILE_BUILD_REV && statSync(paths.pdf).isFile());
 }
 
 function runBuild(paths: ProfilePaths): Promise<void> {
@@ -152,7 +154,7 @@ export async function ensureLatestCompanyProfilePdf(): Promise<string> {
     await writeFile(paths.content, JSON.stringify(doc.published ?? {}, null, 0), 'utf8');
     logger.info({ version }, 'Building company profile PDF from published CMS');
     await runBuild(paths);
-    const meta: Meta = { version, publishedAt, builtAt: new Date().toISOString() };
+    const meta: Meta = { version, publishedAt, builtAt: new Date().toISOString(), buildRev: PROFILE_BUILD_REV };
     writeFileSync(paths.meta, JSON.stringify(meta, null, 2));
     await rememberPdf(version, paths.pdf);
     return paths.pdf;
@@ -172,8 +174,17 @@ export function scheduleCompanyProfileRebuild(): void {
   });
 }
 
-function storedPdfUrl(profilePdf: { version?: number | null; url?: string | null } | null | undefined, version: number): string | null {
-  if (profilePdf?.version === version && profilePdf.url?.startsWith('https://')) return profilePdf.url;
+function storedPdfUrl(
+  profilePdf: { version?: number | null; url?: string | null; buildRev?: number | null } | null | undefined,
+  version: number,
+): string | null {
+  if (
+    profilePdf?.version === version &&
+    profilePdf.buildRev === PROFILE_BUILD_REV &&
+    profilePdf.url?.startsWith('https://')
+  ) {
+    return profilePdf.url;
+  }
   return null;
 }
 
@@ -197,7 +208,7 @@ async function rememberPdf(version: number, filePath: string): Promise<void> {
     });
     await SiteContent.updateOne(
       { _id: 'main' },
-      { $set: { profilePdf: { version, url: uploaded.secure_url, publicId: uploaded.public_id } } },
+      { $set: { profilePdf: { version, buildRev: PROFILE_BUILD_REV, url: uploaded.secure_url, publicId: uploaded.public_id } } },
     );
   } catch (err) {
     logger.warn({ err }, 'Company profile was built but could not be stored for next time');
@@ -212,6 +223,21 @@ function sendPdfHeaders(res: Response, size?: number): void {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 }
 
+function cleanBuildError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const hit = [...lines].reverse().find((l) => l.startsWith('Error: '));
+  if (hit) return hit.slice('Error: '.length);
+  if (raw.includes('Chrome timed out')) return 'The company profile took too long to build. Try again in a minute.';
+  if (raw.includes('Chrome/Edge not found') || raw.includes('chrome exited')) {
+    return 'Could not build the company profile PDF. Ensure Chrome is installed on the API server.';
+  }
+  return lines[0]?.slice(0, 220) || 'Could not build the company profile PDF.';
+}
+
 /** Ensure PDF matches published CMS version, then stream as attachment. */
 export async function streamCompanyProfile(res: Response): Promise<void> {
   let target: string;
@@ -220,9 +246,7 @@ export async function streamCompanyProfile(res: Response): Promise<void> {
   } catch (err) {
     if (err instanceof ApiError) throw err;
     logger.error({ err }, 'Company profile build failed');
-    throw ApiError.unavailable(
-      err instanceof Error ? err.message : 'Could not build the company profile PDF. Ensure Chrome/Edge is installed on the API server.',
-    );
+    throw ApiError.unavailable(cleanBuildError(err));
   }
 
   if (target.startsWith('https://')) {
@@ -230,7 +254,7 @@ export async function streamCompanyProfile(res: Response): Promise<void> {
     if (!upstream.ok || !upstream.body) throw ApiError.unavailable('The stored company profile could not be downloaded');
     const len = Number(upstream.headers.get('content-length'));
     sendPdfHeaders(res, Number.isFinite(len) && len > 0 ? len : undefined);
-    Readable.fromWeb(upstream.body).pipe(res);
+    Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream).pipe(res);
     return;
   }
 

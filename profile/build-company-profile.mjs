@@ -12,7 +12,8 @@
  * and backend/profile/public (logo.webp + awardimages) in step with this file.
  */
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -26,6 +27,10 @@ const publicDir = process.env.PROFILE_PUBLIC_DIR
   ? path.resolve(process.env.PROFILE_PUBLIC_DIR)
   : path.join(root, "public");
 const snapshotPath = path.join(__dirname, "cms-content-snapshot.json");
+const imgDir = path.join(outDir, "img-cache");
+
+/** Remote URL -> local file:// URL used in the printed HTML. */
+const localImages = new Map();
 
 const strip = (t = "") => String(t).replace(/\*([^*]+)\*/g, "$1").replace(/\n+/g, " ").trim();
 const esc = (t = "") =>
@@ -39,15 +44,64 @@ const rich = (t = "") =>
     .replace(/\n/g, "<br>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>");
 
-/** Slide-sized Cloudinary files. Full PNGs make the PDF huge and the Render request time out. */
+/** Slide-sized JPEG for the PDF. Local caching keeps Render fast; width/quality stay high for print. */
 const forSlide = (url = "") => {
-  const u = String(url);
+  const u = String(url || "");
+  if (!u.startsWith("http")) return u;
   const mark = "/upload/";
   const at = u.indexOf(mark);
-  if (!u.includes("res.cloudinary.com") || at === -1 || u.includes("/upload/w_")) return u;
-  return `${u.slice(0, at + mark.length)}w_1400,c_limit,q_auto,f_jpg/${u.slice(at + mark.length)}`;
+  if (!u.includes("res.cloudinary.com") || at === -1) return u;
+  if (u.includes("/upload/w_")) return u;
+  return `${u.slice(0, at + mark.length)}w_1800,c_limit,q_auto:best,f_jpg/${u.slice(at + mark.length)}`;
 };
-const slide = (url = "") => esc(forSlide(url));
+
+/** Prefer a pre-downloaded local file so Chrome never waits on the network while printing. */
+const slide = (url = "") => {
+  const key = forSlide(url);
+  return esc(localImages.get(key) || localImages.get(String(url || "")) || key);
+};
+
+function collectRemoteUrls(content) {
+  const found = new Set();
+  const add = (u) => {
+    if (typeof u !== "string" || !u.startsWith("http")) return;
+    if (u.includes("res.cloudinary.com") || /\.(png|jpe?g|webp|gif)(\?|#|$)/i.test(u)) found.add(u);
+  };
+  const walk = (v) => {
+    if (!v) return;
+    if (typeof v === "string") return add(v);
+    if (Array.isArray(v)) return v.forEach(walk);
+    if (typeof v === "object") Object.values(v).forEach(walk);
+  };
+  walk(content);
+  return [...found];
+}
+
+async function prefetchImages(urls) {
+  await mkdir(imgDir, { recursive: true });
+  const unique = [...new Set(urls.map(forSlide).filter((u) => u.startsWith("http")))];
+  console.log(`Caching ${unique.length} images for the PDF…`);
+  let i = 0;
+  const workers = Array.from({ length: Math.min(8, unique.length) }, async () => {
+    while (i < unique.length) {
+      const url = unique[i++];
+      const id = createHash("sha1").update(url).digest("hex").slice(0, 16);
+      const file = path.join(imgDir, `${id}.jpg`);
+      try {
+        if (!existsSync(file)) {
+          const res = await fetch(url, { signal: AbortSignal.timeout(25000) });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          await writeFile(file, Buffer.from(await res.arrayBuffer()));
+        }
+        localImages.set(url, pathToFileURL(file).href);
+      } catch (err) {
+        console.warn(`Image cache failed (${url}): ${err.message}`);
+        localImages.set(url, url);
+      }
+    }
+  });
+  await Promise.all(workers);
+}
 
 const page = (inner, cls = "") => `<section class="slide ${cls}">${inner}</section>`;
 
@@ -127,11 +181,10 @@ async function printPdf(htmlPath, pdfPath) {
         "--no-sandbox",
         "--disable-dev-shm-usage",
         "--disable-extensions",
+        "--disable-background-networking",
         "--renderer-process-limit=1",
+        "--allow-file-access-from-files",
         "--no-pdf-header-footer",
-        // Stop waiting forever on slow photos. Print once the page has had time to load.
-        "--virtual-time-budget=20000",
-        "--timeout=60000",
         `--print-to-pdf=${pdfPath}`,
         pathToFileURL(htmlPath).href,
       ],
@@ -147,13 +200,21 @@ async function printPdf(htmlPath, pdfPath) {
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       finish(() => reject(new Error("Chrome timed out while creating the PDF")));
-    }, 85000);
+    }, 120000);
     child.on("error", (err) => finish(() => reject(err)));
-    child.on("close", (code) => finish(() => (code === 0 ? resolve() : reject(new Error(`chrome exited ${code}`)))));
+    child.on("close", (code) =>
+      finish(() => {
+        if (code === 0 && existsSync(pdfPath) && statSync(pdfPath).size > 1000) resolve();
+        else reject(new Error(code === 0 ? "Chrome finished but the PDF was empty" : `chrome exited ${code}`));
+      }),
+    );
   });
 }
 
 const c = await loadContent();
+await mkdir(outDir, { recursive: true });
+await prefetchImages(collectRemoteUrls(c));
+
 const projects = (c.projects?.items || []).filter((p) => p.visible !== false);
 const services = (c.services?.items || []).filter((s) => s.visible !== false);
 const partners = (c.partners?.items || []).filter((p) => p.visible !== false);
@@ -761,7 +822,6 @@ ${stamped.join("\n")}
 </body>
 </html>`;
 
-await mkdir(outDir, { recursive: true });
 const htmlPath = path.join(outDir, "Paramount_Corporate_Profile.html");
 const pdfPath = path.join(outDir, "Paramount_Corporate_Profile.pdf");
 await writeFile(htmlPath, html, "utf8");
