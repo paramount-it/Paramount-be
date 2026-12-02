@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { access, constants, mkdir, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Response } from 'express';
@@ -12,26 +13,71 @@ import { SiteContent } from './cms.model.js';
 export const PROFILE_PDF_NAME = 'Paramount_Corporate_Profile.pdf';
 
 const backendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const assetDir = path.join(backendRoot, 'assets', 'company-profile');
-const pdfPath = path.join(assetDir, PROFILE_PDF_NAME);
-const metaPath = path.join(assetDir, 'meta.json');
-const contentPath = path.join(assetDir, 'content.generated.json');
 
 type Meta = { version: number; publishedAt?: string; builtAt: string };
+type ProfilePaths = { dir: string; pdf: string; meta: string; content: string };
 
 let inFlight: Promise<string> | null = null;
+let pathsPromise: Promise<ProfilePaths> | null = null;
+
+/** App directories are read-only for the container user (Docker `/app`, Vercel). Generated files go to a writable dir. */
+async function profilePaths(): Promise<ProfilePaths> {
+  if (!pathsPromise) {
+    pathsPromise = resolveProfilePaths().catch((err) => {
+      pathsPromise = null;
+      throw err;
+    });
+  }
+  return pathsPromise;
+}
+
+async function resolveProfilePaths(): Promise<ProfilePaths> {
+  const bundled = path.join(backendRoot, 'assets', 'company-profile');
+  let dir = bundled;
+  if (!(await writable(bundled))) {
+    dir = path.join(os.tmpdir(), 'paramount-company-profile');
+    await mkdir(dir, { recursive: true });
+    logger.info({ dir }, 'Company profile will be written to the temp directory');
+  }
+  return {
+    dir,
+    pdf: path.join(dir, PROFILE_PDF_NAME),
+    meta: path.join(dir, 'meta.json'),
+    content: path.join(dir, 'content.generated.json'),
+  };
+}
+
+async function writable(dir: string): Promise<boolean> {
+  try {
+    await mkdir(dir, { recursive: true });
+    await access(dir, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function firstExisting(candidates: string[]): string {
+  return candidates.find((p) => existsSync(p)) ?? candidates[0] ?? '';
+}
 
 function profileScript(): string {
   if (env.COMPANY_PROFILE_SCRIPT) return path.resolve(backendRoot, env.COMPANY_PROFILE_SCRIPT);
-  return path.resolve(backendRoot, '../website/scripts/build-company-profile.mjs');
+  return firstExisting([
+    path.resolve(backendRoot, '../website/scripts/build-company-profile.mjs'),
+    path.resolve(backendRoot, 'profile/build-company-profile.mjs'),
+  ]);
 }
 
 function publicDir(): string {
   if (env.WEBSITE_PUBLIC_DIR) return path.resolve(backendRoot, env.WEBSITE_PUBLIC_DIR);
-  return path.resolve(backendRoot, '../website/public');
+  return firstExisting([
+    path.resolve(backendRoot, '../website/public'),
+    path.resolve(backendRoot, 'profile/public'),
+  ]);
 }
 
-function readMeta(): Meta | null {
+function readMeta(metaPath: string): Meta | null {
   try {
     return JSON.parse(readFileSync(metaPath, 'utf8')) as Meta;
   } catch {
@@ -39,13 +85,13 @@ function readMeta(): Meta | null {
   }
 }
 
-function isFresh(version: number): boolean {
-  if (!existsSync(pdfPath)) return false;
-  const meta = readMeta();
-  return Boolean(meta && meta.version === version && statSync(pdfPath).isFile());
+function isFresh(version: number, paths: ProfilePaths): boolean {
+  if (!existsSync(paths.pdf)) return false;
+  const meta = readMeta(paths.meta);
+  return Boolean(meta && meta.version === version && statSync(paths.pdf).isFile());
 }
 
-function runBuild(): Promise<void> {
+function runBuild(paths: ProfilePaths): Promise<void> {
   const script = profileScript();
   if (!existsSync(script)) {
     throw ApiError.unavailable(
@@ -63,8 +109,8 @@ function runBuild(): Promise<void> {
     const child = spawn(process.execPath, [script], {
       env: {
         ...process.env,
-        PROFILE_CONTENT_FILE: contentPath,
-        PROFILE_OUT_DIR: assetDir,
+        PROFILE_CONTENT_FILE: paths.content,
+        PROFILE_OUT_DIR: paths.dir,
         PROFILE_PUBLIC_DIR: pub,
         PROFILE_SKIP_ERP_COPY: '1',
       },
@@ -80,7 +126,7 @@ function runBuild(): Promise<void> {
     });
     child.on('error', reject);
     child.on('close', (code) => {
-      if (code === 0 && existsSync(pdfPath)) resolve();
+      if (code === 0 && existsSync(paths.pdf)) resolve();
       else reject(new Error(stderr.trim() || `Profile builder exited with code ${code}`));
     });
   });
@@ -92,17 +138,18 @@ export async function ensureLatestCompanyProfilePdf(): Promise<string> {
   inFlight = (async () => {
     const doc = await SiteContent.findById('main');
     if (!doc) throw ApiError.notFound('Website content is not available yet');
+    const paths = await profilePaths();
     const version = doc.version;
     const publishedAt = doc.publishedAt?.toISOString();
-    if (isFresh(version)) return pdfPath;
+    if (isFresh(version, paths)) return paths.pdf;
 
-    await mkdir(assetDir, { recursive: true });
-    await writeFile(contentPath, JSON.stringify(doc.published ?? {}, null, 0), 'utf8');
+    await mkdir(paths.dir, { recursive: true });
+    await writeFile(paths.content, JSON.stringify(doc.published ?? {}, null, 0), 'utf8');
     logger.info({ version }, 'Building company profile PDF from published CMS');
-    await runBuild();
+    await runBuild(paths);
     const meta: Meta = { version, publishedAt, builtAt: new Date().toISOString() };
-    writeFileSync(metaPath, JSON.stringify(meta, null, 2));
-    return pdfPath;
+    writeFileSync(paths.meta, JSON.stringify(meta, null, 2));
+    return paths.pdf;
   })().finally(() => {
     inFlight = null;
   });
