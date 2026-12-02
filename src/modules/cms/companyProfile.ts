@@ -139,8 +139,8 @@ function cleanBuildError(raw: string): string {
   const hit = [...lines].reverse().find((l) => l.startsWith('Error: '));
   if (hit) return hit.slice('Error: '.length);
   if (raw.includes('Chrome timed out')) return 'The company profile took too long to build. Try again.';
-  if (raw.includes('Chrome/Edge not found') || raw.includes('chrome exited')) {
-    return 'Could not build the company profile PDF. Ensure Chromium is installed on the API server.';
+  if (raw.includes('Chrome/Edge not found')) {
+    return 'No Chrome/Chromium on this server. Redeploy the API with @sparticuz/chromium (or install Chromium).';
   }
   return lines[0]?.slice(0, 220) || 'Could not build the company profile PDF.';
 }

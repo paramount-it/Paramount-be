@@ -153,6 +153,8 @@ async function loadContent() {
   }
 }
 
+const onRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.PROFILE_LOW_MEM === "1");
+
 function findChrome() {
   return [
     process.env.CHROME_PATH,
@@ -169,10 +171,56 @@ function findChrome() {
     .find((p) => existsSync(p));
 }
 
-async function printPdf(htmlPath, pdfPath) {
-  const chrome = findChrome();
-  if (!chrome) throw new Error("Chrome/Edge not found");
-  const lowMem = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.PROFILE_LOW_MEM === "1");
+async function loadBrowserDeps() {
+  try {
+    const chromiumMod = await import("@sparticuz/chromium");
+    const puppeteerMod = await import("puppeteer-core");
+    return {
+      chromium: chromiumMod.default ?? chromiumMod,
+      puppeteer: puppeteerMod.default ?? puppeteerMod,
+    };
+  } catch {
+    const root = path.resolve(__dirname, "../../backend/node_modules");
+    const chromiumMod = await import(pathToFileURL(path.join(root, "@sparticuz/chromium/build/index.js")).href);
+    const puppeteerMod = await import(pathToFileURL(path.join(root, "puppeteer-core/lib/esm/puppeteer/puppeteer-core.js")).href);
+    return {
+      chromium: chromiumMod.default ?? chromiumMod,
+      puppeteer: puppeteerMod.default ?? puppeteerMod,
+    };
+  }
+}
+
+/** Render often has no system Chrome. @sparticuz/chromium ships a binary that works there. */
+async function printWithPuppeteer(htmlPath, pdfPath) {
+  const { chromium, puppeteer } = await loadBrowserDeps();
+  if (typeof chromium.setGraphicsMode === "function") chromium.setGraphicsMode(false);
+  const browser = await puppeteer.launch({
+    args: [...chromium.args, "--disable-dev-shm-usage", "--no-sandbox", "--allow-file-access-from-files"],
+    defaultViewport: { width: 1280, height: 720 },
+    executablePath: await chromium.executablePath(),
+    headless: true,
+  });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultNavigationTimeout(60000);
+    await page.goto(pathToFileURL(htmlPath).href, { waitUntil: "load", timeout: 60000 });
+    await page.pdf({
+      path: pdfPath,
+      width: "338.67mm",
+      height: "190.5mm",
+      printBackground: true,
+      preferCSSPageSize: true,
+      margin: { top: "0", right: "0", bottom: "0", left: "0" },
+    });
+  } finally {
+    await browser.close().catch(() => {});
+  }
+  if (!existsSync(pdfPath) || statSync(pdfPath).size < 1000) {
+    throw new Error("Chromium finished but the PDF was empty");
+  }
+}
+
+async function printWithSystemChrome(chrome, htmlPath, pdfPath) {
   await new Promise((resolve, reject) => {
     const child = spawn(
       chrome,
@@ -186,7 +234,7 @@ async function printPdf(htmlPath, pdfPath) {
         "--renderer-process-limit=1",
         "--allow-file-access-from-files",
         "--no-pdf-header-footer",
-        ...(lowMem ? ["--single-process", "--js-flags=--max-old-space-size=192"] : []),
+        ...(onRender ? ["--single-process", "--js-flags=--max-old-space-size=192"] : []),
         `--print-to-pdf=${pdfPath}`,
         pathToFileURL(htmlPath).href,
       ],
@@ -202,7 +250,7 @@ async function printPdf(htmlPath, pdfPath) {
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       finish(() => reject(new Error("Chrome timed out while creating the PDF")));
-    }, lowMem ? 90000 : 120000);
+    }, onRender ? 90000 : 120000);
     child.on("error", (err) => finish(() => reject(err)));
     child.on("close", (code) =>
       finish(() => {
@@ -211,6 +259,26 @@ async function printPdf(htmlPath, pdfPath) {
       }),
     );
   });
+}
+
+async function printPdf(htmlPath, pdfPath) {
+  // On Render prefer the bundled Chromium; local Windows prefers installed Chrome/Edge.
+  if (onRender) {
+    try {
+      await printWithPuppeteer(htmlPath, pdfPath);
+      return;
+    } catch (err) {
+      const system = findChrome();
+      if (!system) throw err;
+      console.warn(`Bundled Chromium failed (${err.message}); trying system Chrome`);
+    }
+  }
+  const system = findChrome();
+  if (system) {
+    await printWithSystemChrome(system, htmlPath, pdfPath);
+    return;
+  }
+  await printWithPuppeteer(htmlPath, pdfPath);
 }
 
 async function loadPdfLib() {
