@@ -3,8 +3,11 @@ import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } f
 import { access, constants, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import type { UploadApiResponse } from 'cloudinary';
 import type { Response } from 'express';
+import { cloudinary, cloudinaryEnabled } from '../../config/cloudinary.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { ApiError } from '../../core/http/ApiError.js';
@@ -142,6 +145,8 @@ export async function ensureLatestCompanyProfilePdf(): Promise<string> {
     const version = doc.version;
     const publishedAt = doc.publishedAt?.toISOString();
     if (isFresh(version, paths)) return paths.pdf;
+    const stored = storedPdfUrl(doc.profilePdf, version);
+    if (stored) return stored;
 
     await mkdir(paths.dir, { recursive: true });
     await writeFile(paths.content, JSON.stringify(doc.published ?? {}, null, 0), 'utf8');
@@ -149,6 +154,7 @@ export async function ensureLatestCompanyProfilePdf(): Promise<string> {
     await runBuild(paths);
     const meta: Meta = { version, publishedAt, builtAt: new Date().toISOString() };
     writeFileSync(paths.meta, JSON.stringify(meta, null, 2));
+    await rememberPdf(version, paths.pdf);
     return paths.pdf;
   })().finally(() => {
     inFlight = null;
@@ -166,30 +172,51 @@ export function scheduleCompanyProfileRebuild(): void {
   });
 }
 
-/** Render's proxy closes a request that has not responded in about 100s. Answer before that and let the build finish. */
-const PROXY_WAIT_MS = 70_000;
+function storedPdfUrl(profilePdf: { version?: number | null; url?: string | null } | null | undefined, version: number): string | null {
+  if (profilePdf?.version === version && profilePdf.url?.startsWith('https://')) return profilePdf.url;
+  return null;
+}
 
-function waitForPdf(ms: number): Promise<string | undefined> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => resolve(undefined), ms);
-    ensureLatestCompanyProfilePdf().then(
-      (file) => {
-        clearTimeout(timer);
-        resolve(file);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      },
+/** Keep the finished PDF off the server disk so the next download does not rebuild it. */
+async function rememberPdf(version: number, filePath: string): Promise<void> {
+  if (!cloudinaryEnabled) return;
+  try {
+    const uploaded = await new Promise<UploadApiResponse>((resolve, reject) => {
+      cloudinary.uploader.upload(
+        filePath,
+        {
+          resource_type: 'raw',
+          folder: `${env.CLOUDINARY_FOLDER}/company-profile`,
+          public_id: 'Paramount_Corporate_Profile',
+          overwrite: true,
+          invalidate: true,
+          format: 'pdf',
+        },
+        (err, result) => (err || !result ? reject(err ?? new Error('Upload failed')) : resolve(result)),
+      );
+    });
+    await SiteContent.updateOne(
+      { _id: 'main' },
+      { $set: { profilePdf: { version, url: uploaded.secure_url, publicId: uploaded.public_id } } },
     );
-  });
+  } catch (err) {
+    logger.warn({ err }, 'Company profile was built but could not be stored for next time');
+  }
+}
+
+function sendPdfHeaders(res: Response, size?: number): void {
+  res.setHeader('Content-Type', 'application/pdf');
+  if (size != null) res.setHeader('Content-Length', String(size));
+  res.setHeader('Content-Disposition', `attachment; filename="${PROFILE_PDF_NAME}"`);
+  res.setHeader('Cache-Control', 'private, max-age=60');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 }
 
 /** Ensure PDF matches published CMS version, then stream as attachment. */
 export async function streamCompanyProfile(res: Response): Promise<void> {
-  let file: string | undefined;
+  let target: string;
   try {
-    file = await waitForPdf(PROXY_WAIT_MS);
+    target = await ensureLatestCompanyProfilePdf();
   } catch (err) {
     if (err instanceof ApiError) throw err;
     logger.error({ err }, 'Company profile build failed');
@@ -197,17 +224,17 @@ export async function streamCompanyProfile(res: Response): Promise<void> {
       err instanceof Error ? err.message : 'Could not build the company profile PDF. Ensure Chrome/Edge is installed on the API server.',
     );
   }
-  if (!file) {
-    res.setHeader('Retry-After', '45');
-    throw ApiError.unavailable('The company profile is still being prepared. Wait about a minute and download it again.');
+
+  if (target.startsWith('https://')) {
+    const upstream = await fetch(target);
+    if (!upstream.ok || !upstream.body) throw ApiError.unavailable('The stored company profile could not be downloaded');
+    const len = Number(upstream.headers.get('content-length'));
+    sendPdfHeaders(res, Number.isFinite(len) && len > 0 ? len : undefined);
+    Readable.fromWeb(upstream.body).pipe(res);
+    return;
   }
 
-  const { size, mtime } = statSync(file);
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Length', String(size));
-  res.setHeader('Last-Modified', mtime.toUTCString());
-  res.setHeader('Content-Disposition', `attachment; filename="${PROFILE_PDF_NAME}"`);
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-  createReadStream(file).pipe(res);
+  const { size } = statSync(target);
+  sendPdfHeaders(res, size);
+  createReadStream(target).pipe(res);
 }

@@ -129,13 +129,27 @@ async function printPdf(htmlPath, pdfPath) {
         "--disable-extensions",
         "--renderer-process-limit=1",
         "--no-pdf-header-footer",
+        // Stop waiting forever on slow photos. Print once the page has had time to load.
+        "--virtual-time-budget=20000",
+        "--timeout=60000",
         `--print-to-pdf=${pdfPath}`,
         pathToFileURL(htmlPath).href,
       ],
-      { stdio: "inherit" },
+      { stdio: "ignore" },
     );
-    child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`chrome exited ${code}`))));
+    let settled = false;
+    const finish = (fn) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(() => reject(new Error("Chrome timed out while creating the PDF")));
+    }, 85000);
+    child.on("error", (err) => finish(() => reject(err)));
+    child.on("close", (code) => finish(() => (code === 0 ? resolve() : reject(new Error(`chrome exited ${code}`)))));
   });
 }
 
