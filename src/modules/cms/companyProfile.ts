@@ -135,7 +135,7 @@ function runBuild(paths: ProfilePaths): Promise<void> {
 /** Rebuild PDF from published CMS when version changed (shared lock for concurrent downloads). */
 export async function ensureLatestCompanyProfilePdf(): Promise<string> {
   if (inFlight) return inFlight;
-  inFlight = (async () => {
+  const job = (async () => {
     const doc = await SiteContent.findById('main');
     if (!doc) throw ApiError.notFound('Website content is not available yet');
     const paths = await profilePaths();
@@ -153,6 +153,9 @@ export async function ensureLatestCompanyProfilePdf(): Promise<string> {
   })().finally(() => {
     inFlight = null;
   });
+  // A download may stop waiting before the build finishes. Keep the rejection handled either way.
+  void job.catch((err) => logger.error({ err }, 'Company profile build failed'));
+  inFlight = job;
   return inFlight;
 }
 
@@ -163,17 +166,40 @@ export function scheduleCompanyProfileRebuild(): void {
   });
 }
 
+/** Render's proxy closes a request that has not responded in about 100s. Answer before that and let the build finish. */
+const PROXY_WAIT_MS = 70_000;
+
+function waitForPdf(ms: number): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(undefined), ms);
+    ensureLatestCompanyProfilePdf().then(
+      (file) => {
+        clearTimeout(timer);
+        resolve(file);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 /** Ensure PDF matches published CMS version, then stream as attachment. */
 export async function streamCompanyProfile(res: Response): Promise<void> {
-  let file: string;
+  let file: string | undefined;
   try {
-    file = await ensureLatestCompanyProfilePdf();
+    file = await waitForPdf(PROXY_WAIT_MS);
   } catch (err) {
     if (err instanceof ApiError) throw err;
     logger.error({ err }, 'Company profile build failed');
     throw ApiError.unavailable(
       err instanceof Error ? err.message : 'Could not build the company profile PDF. Ensure Chrome/Edge is installed on the API server.',
     );
+  }
+  if (!file) {
+    res.setHeader('Retry-After', '45');
+    throw ApiError.unavailable('The company profile is still being prepared. Wait about a minute and download it again.');
   }
 
   const { size, mtime } = statSync(file);
@@ -182,5 +208,6 @@ export async function streamCompanyProfile(res: Response): Promise<void> {
   res.setHeader('Last-Modified', mtime.toUTCString());
   res.setHeader('Content-Disposition', `attachment; filename="${PROFILE_PDF_NAME}"`);
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   createReadStream(file).pipe(res);
 }

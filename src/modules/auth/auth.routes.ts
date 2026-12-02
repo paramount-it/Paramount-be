@@ -14,7 +14,8 @@ export const REFRESH_COOKIE = 'pc_rt';
 const cookieOpts = (): CookieOptions => ({
   httpOnly: true,
   secure: env.cookieSecure,
-  sameSite: 'strict',
+  // The ERP (Vercel) and API (Render) are different sites. Strict cookies are not sent on that request, so refresh always 401s.
+  sameSite: env.cookieSecure ? 'none' : 'strict',
   path: '/api/v1/auth',
   maxAge: env.REFRESH_TOKEN_TTL_DAYS * 86400 * 1000,
 });

@@ -39,6 +39,16 @@ const rich = (t = "") =>
     .replace(/\n/g, "<br>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>");
 
+/** Slide-sized Cloudinary files. Full PNGs make the PDF huge and the Render request time out. */
+const forSlide = (url = "") => {
+  const u = String(url);
+  const mark = "/upload/";
+  const at = u.indexOf(mark);
+  if (!u.includes("res.cloudinary.com") || at === -1 || u.includes("/upload/w_")) return u;
+  return `${u.slice(0, at + mark.length)}w_1400,c_limit,q_auto,f_jpg/${u.slice(at + mark.length)}`;
+};
+const slide = (url = "") => esc(forSlide(url));
+
 const page = (inner, cls = "") => `<section class="slide ${cls}">${inner}</section>`;
 
 function foot(n, total, logoSrc) {
@@ -116,6 +126,8 @@ async function printPdf(htmlPath, pdfPath) {
         "--disable-gpu",
         "--no-sandbox",
         "--disable-dev-shm-usage",
+        "--disable-extensions",
+        "--renderer-process-limit=1",
         "--no-pdf-header-footer",
         `--print-to-pdf=${pdfPath}`,
         pathToFileURL(htmlPath).href,
@@ -249,7 +261,7 @@ slides.push(
       <div class="split-r photos-stack">
         ${aboutImgs
           .slice(0, 3)
-          .map((img) => `<figure><img src="${esc(img.src)}" alt="${esc(img.alt || "")}" /></figure>`)
+          .map((img) => `<figure><img src="${slide(img.src)}" alt="${esc(img.alt || "")}" /></figure>`)
           .join("")}
       </div>
     </div>`, "fill"),
@@ -343,7 +355,7 @@ slides.push(
       <div class="ind-grid">
         ${industries
           .map(
-            (ind) => `<div class="ind">${ind.img ? `<img src="${esc(ind.img)}" alt="" />` : ""}<div><h3>${esc(ind.title)}</h3><p>${esc(ind.text)}</p></div></div>`,
+            (ind) => `<div class="ind">${ind.img ? `<img src="${slide(ind.img)}" alt="" />` : ""}<div><h3>${esc(ind.title)}</h3><p>${esc(ind.text)}</p></div></div>`,
           )
           .join("")}
       </div>
@@ -360,7 +372,7 @@ chunk(partners, 6).forEach((group, idx) => {
           ${group
             .map(
               (p) => `<div class="logo-card">
-                <div class="logo-card-img">${p.logo ? `<img src="${esc(p.logo)}" alt="${esc(p.name)}" />` : `<b>${esc(p.name)}</b>`}</div>
+                <div class="logo-card-img">${p.logo ? `<img src="${slide(p.logo)}" alt="${esc(p.name)}" />` : `<b>${esc(p.name)}</b>`}</div>
                 <span>${esc(p.name)}</span>
               </div>`,
             )
@@ -417,7 +429,7 @@ for (const [pi, p] of projects.entries()) {
     page(`
       <div class="proj fill">
         <div class="proj-visual">
-          ${p.img ? `<img src="${esc(p.img)}" alt="${esc(p.alt || p.title)}" />` : ""}
+          ${p.img ? `<img src="${slide(p.img)}" alt="${esc(p.alt || p.title)}" />` : ""}
           <div class="proj-index">PROJECT ${String(pi + 1).padStart(2, "0")} / ${String(projects.length).padStart(2, "0")}</div>
         </div>
         <div class="proj-copy pad">
@@ -451,7 +463,7 @@ for (const [pi, p] of projects.entries()) {
             <span>${gi + 1}/${Math.ceil(imgs.length / Math.max(perSlide, 1))} · ${imgs.length} photos</span>
           </div>
           <div class="gallery ${galleryClass(group.length)}">
-            ${group.map((src) => `<figure><img src="${esc(src)}" alt="" /></figure>`).join("")}
+            ${group.map((src) => `<figure><img src="${slide(src)}" alt="" /></figure>`).join("")}
           </div>
         </div>`, "fill"),
     );
