@@ -13,9 +13,9 @@ import * as otp from './otp.service.js';
 export const REFRESH_COOKIE = 'pc_rt';
 const cookieOpts = (): CookieOptions => ({
   httpOnly: true,
-  secure: env.cookieSecure,
-  // The ERP (Vercel) and API (Render) are different sites. Strict cookies are not sent on that request, so refresh always 401s.
-  sameSite: env.cookieSecure ? 'none' : 'strict',
+  // Cross-site ERP (Vercel) → API (Render) needs Secure + SameSite=None or the refresh cookie is never sent (401).
+  secure: env.cookieSecure || env.isProd,
+  sameSite: env.cookieSecure || env.isProd ? 'none' : 'lax',
   path: '/api/v1/auth',
   maxAge: env.REFRESH_TOKEN_TTL_DAYS * 86400 * 1000,
 });

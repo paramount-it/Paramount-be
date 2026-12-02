@@ -15,17 +15,45 @@ import { SiteContent } from './cms.model.js';
 
 export const PROFILE_PDF_NAME = 'Paramount_Corporate_Profile.pdf';
 /** Bump when the PDF image recipe or layout changes so a stored Cloudinary copy is rebuilt. */
-const PROFILE_BUILD_REV = 2;
+const PROFILE_BUILD_REV = 3;
 
 const backendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 type Meta = { version: number; publishedAt?: string; builtAt: string; buildRev?: number };
 type ProfilePaths = { dir: string; pdf: string; meta: string; content: string };
+type ProfilePdfFields = {
+  version?: number | null;
+  url?: string | null;
+  publicId?: string | null;
+  buildRev?: number | null;
+} | null | undefined;
 
 let inFlight: Promise<string> | null = null;
 let pathsPromise: Promise<ProfilePaths> | null = null;
 
-/** App directories are read-only for the container user (Docker `/app`, Vercel). Generated files go to a writable dir. */
+/** Render / small hosts OOM when Chromium prints the 50-page profile. Never spawn Chrome there. */
+function chromeBuildAllowed(): boolean {
+  if (process.env.COMPANY_PROFILE_DISABLE_BUILD === '1') return false;
+  if (process.env.RENDER || process.env.RENDER_EXTERNAL_URL) return false;
+  return true;
+}
+
+function packagedPdf(): string {
+  return firstExisting([
+    env.COMPANY_PROFILE_PDF && !env.COMPANY_PROFILE_PDF.startsWith('http')
+      ? path.resolve(backendRoot, env.COMPANY_PROFILE_PDF)
+      : '',
+    path.resolve(backendRoot, 'profile', PROFILE_PDF_NAME),
+    path.resolve(backendRoot, 'assets', 'company-profile', PROFILE_PDF_NAME),
+  ].filter(Boolean));
+}
+
+function configuredPdfUrl(): string | null {
+  const v = env.COMPANY_PROFILE_PDF?.trim();
+  return v?.startsWith('https://') ? v : null;
+}
+
+/** App directories are read-only for the container user (Docker `/app`). Generated files go to a writable dir. */
 async function profilePaths(): Promise<ProfilePaths> {
   if (!pathsPromise) {
     pathsPromise = resolveProfilePaths().catch((err) => {
@@ -63,7 +91,7 @@ async function writable(dir: string): Promise<boolean> {
 }
 
 function firstExisting(candidates: string[]): string {
-  return candidates.find((p) => existsSync(p)) ?? candidates[0] ?? '';
+  return candidates.find((p) => p && existsSync(p)) ?? candidates[0] ?? '';
 }
 
 function profileScript(): string {
@@ -137,60 +165,20 @@ function runBuild(paths: ProfilePaths): Promise<void> {
   });
 }
 
-/** Rebuild PDF from published CMS when version changed (shared lock for concurrent downloads). */
-export async function ensureLatestCompanyProfilePdf(): Promise<string> {
-  if (inFlight) return inFlight;
-  const job = (async () => {
-    const doc = await SiteContent.findById('main');
-    if (!doc) throw ApiError.notFound('Website content is not available yet');
-    const paths = await profilePaths();
-    const version = doc.version;
-    const publishedAt = doc.publishedAt?.toISOString();
-    if (isFresh(version, paths)) return paths.pdf;
-    const stored = storedPdfUrl(doc.profilePdf, version);
-    if (stored) return stored;
-
-    await mkdir(paths.dir, { recursive: true });
-    await writeFile(paths.content, JSON.stringify(doc.published ?? {}, null, 0), 'utf8');
-    logger.info({ version }, 'Building company profile PDF from published CMS');
-    await runBuild(paths);
-    const meta: Meta = { version, publishedAt, builtAt: new Date().toISOString(), buildRev: PROFILE_BUILD_REV };
-    writeFileSync(paths.meta, JSON.stringify(meta, null, 2));
-    await rememberPdf(version, paths.pdf);
-    return paths.pdf;
-  })().finally(() => {
-    inFlight = null;
-  });
-  // A download may stop waiting before the build finishes. Keep the rejection handled either way.
-  void job.catch((err) => logger.error({ err }, 'Company profile build failed'));
-  inFlight = job;
-  return inFlight;
-}
-
-/** Kick off a background rebuild after publish (download stays fast if it finishes first). */
-export function scheduleCompanyProfileRebuild(): void {
-  void ensureLatestCompanyProfilePdf().catch((err) => {
-    logger.warn({ err }, 'Background company profile rebuild failed');
-  });
-}
-
-function storedPdfUrl(
-  profilePdf: { version?: number | null; url?: string | null; buildRev?: number | null } | null | undefined,
-  version: number,
-): string | null {
-  if (
-    profilePdf?.version === version &&
-    profilePdf.buildRev === PROFILE_BUILD_REV &&
-    profilePdf.url?.startsWith('https://')
-  ) {
-    return profilePdf.url;
+function storedPdfUrl(profilePdf: ProfilePdfFields, version: number, exact = true): string | null {
+  if (!profilePdf?.url?.startsWith('https://')) return null;
+  if (exact) {
+    if (profilePdf.version === version && profilePdf.buildRev === PROFILE_BUILD_REV) return profilePdf.url;
+    return null;
   }
+  // On hosts that cannot rebuild, any stored copy is better than crashing the API.
+  if (profilePdf.version === version || profilePdf.url) return profilePdf.url;
   return null;
 }
 
 /** Keep the finished PDF off the server disk so the next download does not rebuild it. */
 async function rememberPdf(version: number, filePath: string): Promise<void> {
-  if (!cloudinaryEnabled) return;
+  if (!cloudinaryEnabled || !existsSync(filePath)) return;
   try {
     const uploaded = await new Promise<UploadApiResponse>((resolve, reject) => {
       cloudinary.uploader.upload(
@@ -210,9 +198,77 @@ async function rememberPdf(version: number, filePath: string): Promise<void> {
       { _id: 'main' },
       { $set: { profilePdf: { version, buildRev: PROFILE_BUILD_REV, url: uploaded.secure_url, publicId: uploaded.public_id } } },
     );
+    logger.info({ version, url: uploaded.secure_url }, 'Company profile stored on Cloudinary');
   } catch (err) {
     logger.warn({ err }, 'Company profile was built but could not be stored for next time');
   }
+}
+
+/**
+ * Resolve a PDF to stream. On Render we only serve a stored/packaged file — never Chromium
+ * (it OOMs the dyno and every ERP call then returns 502/CORS).
+ */
+export async function ensureLatestCompanyProfilePdf(): Promise<string> {
+  if (inFlight) return inFlight;
+  const job = (async () => {
+    const doc = await SiteContent.findById('main');
+    if (!doc) throw ApiError.notFound('Website content is not available yet');
+    const paths = await profilePaths();
+    const version = doc.version;
+    const publishedAt = doc.publishedAt?.toISOString();
+
+    if (isFresh(version, paths)) return paths.pdf;
+
+    const exactStored = storedPdfUrl(doc.profilePdf, version, true);
+    if (exactStored) return exactStored;
+
+    const envUrl = configuredPdfUrl();
+    if (envUrl) return envUrl;
+
+    if (chromeBuildAllowed()) {
+      await mkdir(paths.dir, { recursive: true });
+      await writeFile(paths.content, JSON.stringify(doc.published ?? {}, null, 0), 'utf8');
+      logger.info({ version }, 'Building company profile PDF from published CMS');
+      await runBuild(paths);
+      const meta: Meta = { version, publishedAt, builtAt: new Date().toISOString(), buildRev: PROFILE_BUILD_REV };
+      writeFileSync(paths.meta, JSON.stringify(meta, null, 2));
+      await rememberPdf(version, paths.pdf);
+      return paths.pdf;
+    }
+
+    const anyStored = storedPdfUrl(doc.profilePdf, version, false);
+    if (anyStored) {
+      logger.warn({ version, storedVersion: doc.profilePdf?.version }, 'Serving stored company profile (live rebuild disabled on this host)');
+      return anyStored;
+    }
+
+    const packaged = packagedPdf();
+    if (packaged && existsSync(packaged)) {
+      logger.warn({ packaged }, 'Serving packaged company profile (live rebuild disabled on this host)');
+      void rememberPdf(version, packaged);
+      return packaged;
+    }
+
+    throw ApiError.unavailable(
+      'Company profile PDF is not available on this server. Upload one to Cloudinary or set COMPANY_PROFILE_PDF.',
+    );
+  })().finally(() => {
+    inFlight = null;
+  });
+  void job.catch((err) => logger.error({ err }, 'Company profile resolve failed'));
+  inFlight = job;
+  return inFlight;
+}
+
+/** Kick off a background rebuild after publish (no-op on Render — Chromium would take the API down). */
+export function scheduleCompanyProfileRebuild(): void {
+  if (!chromeBuildAllowed()) {
+    logger.info('Skipping company profile rebuild on this host (Chromium disabled)');
+    return;
+  }
+  void ensureLatestCompanyProfilePdf().catch((err) => {
+    logger.warn({ err }, 'Background company profile rebuild failed');
+  });
 }
 
 function sendPdfHeaders(res: Response, size?: number): void {
@@ -231,10 +287,6 @@ function cleanBuildError(err: unknown): string {
     .filter(Boolean);
   const hit = [...lines].reverse().find((l) => l.startsWith('Error: '));
   if (hit) return hit.slice('Error: '.length);
-  if (raw.includes('Chrome timed out')) return 'The company profile took too long to build. Try again in a minute.';
-  if (raw.includes('Chrome/Edge not found') || raw.includes('chrome exited')) {
-    return 'Could not build the company profile PDF. Ensure Chrome is installed on the API server.';
-  }
   return lines[0]?.slice(0, 220) || 'Could not build the company profile PDF.';
 }
 
@@ -245,7 +297,7 @@ export async function streamCompanyProfile(res: Response): Promise<void> {
     target = await ensureLatestCompanyProfilePdf();
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    logger.error({ err }, 'Company profile build failed');
+    logger.error({ err }, 'Company profile resolve failed');
     throw ApiError.unavailable(cleanBuildError(err));
   }
 

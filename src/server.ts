@@ -11,8 +11,9 @@ async function main() {
   await connectDb();
   getRedis();
   const server = createServer(createApp());
-  server.headersTimeout = 30_000;
-  server.requestTimeout = 60_000;
+  // Profile download and large CMS payloads need more than the Node 60s default we used before.
+  server.headersTimeout = 70_000;
+  server.requestTimeout = 180_000;
   server.listen(env.PORT, () => logger.info(`API listening on http://localhost:${env.PORT}`));
   // Inserts roles added since the last deploy (existing roles keep their edited permissions); runs after
   // listen so a cold start isn't delayed.
