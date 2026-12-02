@@ -17,9 +17,7 @@ services:
     volumes: [redis-data:/data]
 
   api:
-    build:
-      context: ..
-      dockerfile: backend/Dockerfile
+    build: .
     env_file: .env
     environment:
       MONGO_URI: mongodb://mongo:27017/paramount?replicaSet=rs0
@@ -30,9 +28,7 @@ services:
       redis: { condition: service_started }
 
   worker:
-    build:
-      context: ..
-      dockerfile: backend/Dockerfile
+    build: .
     command: ["node", "dist/worker.js"]
     env_file: .env
     environment:

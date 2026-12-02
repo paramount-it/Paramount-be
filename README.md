@@ -68,7 +68,7 @@ load balancer. `docker compose up -d --build` runs the whole stack on one host.
    `WEBSITE_REVALIDATE_URL=https://www.example.com/api/revalidate`.
    The refresh cookie is `SameSite=Strict`, so the ERP and API must share a registrable domain
    (e.g. `erp.example.com` + `api.example.com`).
-4. **Build & run** — from the repo root, `docker build -f backend/Dockerfile -t paramount-api .`; run `node dist/server.js` and `node dist/worker.js` from the
+4. **Build & run** — `docker build -t paramount-api .`; run `node dist/server.js` and `node dist/worker.js` from the
    same image. Health: `GET /health` (liveness), `GET /ready` (Mongo + Redis).
 5. **First boot** — `docker compose run --rm api npm run seed:prod` with `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`
    set (or read the generated password from the output). Change it on first login.
