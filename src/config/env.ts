@@ -64,8 +64,6 @@ const schema = z.object({
 
   WEBSITE_REVALIDATE_URL: z.string().url().optional().or(z.literal('')),
   REVALIDATE_SECRET: z.string().optional().default(''),
-  /** Absolute or relative path to a prebuilt corporate profile PDF (optional override; normally built on demand). */
-  COMPANY_PROFILE_PDF: z.string().optional().default(''),
   /** Path to website/scripts/build-company-profile.mjs (relative to backend root or absolute). */
   COMPANY_PROFILE_SCRIPT: z.string().optional().default(''),
   /** Path to website/public (logos + award images used while building the profile PDF). */

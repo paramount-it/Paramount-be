@@ -14,7 +14,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -172,6 +172,7 @@ function findChrome() {
 async function printPdf(htmlPath, pdfPath) {
   const chrome = findChrome();
   if (!chrome) throw new Error("Chrome/Edge not found");
+  const lowMem = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL || process.env.PROFILE_LOW_MEM === "1");
   await new Promise((resolve, reject) => {
     const child = spawn(
       chrome,
@@ -185,6 +186,7 @@ async function printPdf(htmlPath, pdfPath) {
         "--renderer-process-limit=1",
         "--allow-file-access-from-files",
         "--no-pdf-header-footer",
+        ...(lowMem ? ["--single-process", "--js-flags=--max-old-space-size=192"] : []),
         `--print-to-pdf=${pdfPath}`,
         pathToFileURL(htmlPath).href,
       ],
@@ -200,7 +202,7 @@ async function printPdf(htmlPath, pdfPath) {
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       finish(() => reject(new Error("Chrome timed out while creating the PDF")));
-    }, 120000);
+    }, lowMem ? 90000 : 120000);
     child.on("error", (err) => finish(() => reject(err)));
     child.on("close", (code) =>
       finish(() => {
@@ -209,6 +211,26 @@ async function printPdf(htmlPath, pdfPath) {
       }),
     );
   });
+}
+
+async function loadPdfLib() {
+  try {
+    return await import("pdf-lib");
+  } catch {
+    const alt = path.resolve(__dirname, "../../backend/node_modules/pdf-lib/es/index.js");
+    return import(pathToFileURL(alt).href);
+  }
+}
+
+async function mergePdfFiles(partPaths, pdfPath) {
+  const { PDFDocument } = await loadPdfLib();
+  const merged = await PDFDocument.create();
+  for (const part of partPaths) {
+    const doc = await PDFDocument.load(await readFile(part));
+    const pages = await merged.copyPages(doc, doc.getPageIndices());
+    pages.forEach((p) => merged.addPage(p));
+  }
+  await writeFile(pdfPath, await merged.save());
 }
 
 const c = await loadContent();
@@ -590,12 +612,7 @@ slides.push(
 const total = slides.length;
 const stamped = slides.map((html, i) => html.replace("</section>", `${foot(i + 1, total, logo)}</section>`));
 
-const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<title>Paramount Construction &amp; Decor — Corporate Profile</title>
-<style>
+const css = `
   /* Widescreen PPT slide: 16:9 */
   @page { size: 338.67mm 190.5mm; margin: 0; }
   * { box-sizing: border-box; }
@@ -815,18 +832,49 @@ const html = `<!DOCTYPE html>
   .contact-card.cta { background: #161513; color: #F7F3EC; display: flex; flex-direction: column; justify-content: center; gap: 5mm; }
   .contact-card.cta img { height: 16mm; width: auto; align-self: flex-start; background: #fff; padding: 2mm 3mm; }
   .contact-card.cta p { font-size: 16px; line-height: 1.5; color: #d8d0c4; }
+`;
+
+const wrapHtml = (body) => `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Paramount Construction &amp; Decor — Corporate Profile</title>
+<style>
+${css}
 </style>
 </head>
 <body>
-${stamped.join("\n")}
+${body}
 </body>
 </html>`;
 
 const htmlPath = path.join(outDir, "Paramount_Corporate_Profile.html");
 const pdfPath = path.join(outDir, "Paramount_Corporate_Profile.pdf");
+const html = wrapHtml(stamped.join("\n"));
 await writeFile(htmlPath, html, "utf8");
 console.log(`Wrote ${htmlPath} (${total} slides, landscape 16:9)`);
-await printPdf(htmlPath, pdfPath);
+
+// Small batches keep Chromium under Render's memory limit; merge into one PDF afterward.
+const batchSize = Math.max(1, Number(process.env.PROFILE_BATCH_SIZE || (process.env.RENDER || process.env.RENDER_EXTERNAL_URL ? 3 : total)));
+if (batchSize >= total) {
+  await printPdf(htmlPath, pdfPath);
+} else {
+  const partPaths = [];
+  try {
+    for (let i = 0; i < stamped.length; i += batchSize) {
+      const partHtmlPath = path.join(outDir, `part-${i}.html`);
+      const partPdfPath = path.join(outDir, `part-${i}.pdf`);
+      await writeFile(partHtmlPath, wrapHtml(stamped.slice(i, i + batchSize).join("\n")), "utf8");
+      console.log(`Printing slides ${i + 1}–${Math.min(i + batchSize, total)} / ${total}`);
+      await printPdf(partHtmlPath, partPdfPath);
+      partPaths.push(partPdfPath);
+      await unlink(partHtmlPath).catch(() => {});
+    }
+    await mergePdfFiles(partPaths, pdfPath);
+  } finally {
+    await Promise.all(partPaths.map((p) => unlink(p).catch(() => {})));
+  }
+}
 console.log(`Wrote ${pdfPath}`);
 
 if (process.env.PROFILE_SKIP_ERP_COPY !== "1") {

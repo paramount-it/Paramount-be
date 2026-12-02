@@ -17,13 +17,6 @@ const siteContentSchema = new mongoose.Schema(
     draftSavedBy: String,
     publishedAt: Date,
     publishedBy: String,
-    /** Last company-profile PDF uploaded for `version`. Survives a server restart. */
-    profilePdf: {
-      version: Number,
-      buildRev: Number,
-      url: String,
-      publicId: String,
-    },
   },
   { minimize: false, versionKey: 'rev', optimisticConcurrency: true },
 );
