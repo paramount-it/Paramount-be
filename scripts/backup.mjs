@@ -5,6 +5,7 @@
  *   npm run backup
  *   BACKUP_DIR=/mnt/backups BACKUP_KEEP_DAYS=30 npm run backup
  *
+ * The worker also runs this dump every midnight IST.
  * Restore:  mongorestore --uri "$MONGO_URI" --gzip --archive=backups/paramount-<stamp>.archive.gz --drop
  */
 import { spawn } from 'node:child_process';

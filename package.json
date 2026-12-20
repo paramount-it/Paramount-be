@@ -22,6 +22,7 @@
     "seed": "tsx --env-file=.env src/seed/index.ts",
     "seed:prod": "node dist/seed/index.js",
     "backup": "node scripts/backup.mjs",
+    "backup:prod": "node dist/core/backup/runBackupCli.js",
     "load:public": "node scripts/load-public.mjs"
   },
   "dependencies": {

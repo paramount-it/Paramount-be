@@ -34,6 +34,9 @@ services:
     environment:
       MONGO_URI: mongodb://mongo:27017/paramount?replicaSet=rs0
       REDIS_URL: redis://redis:6379
+      BACKUP_DIR: /app/backups
+    volumes:
+      - backups-data:/app/backups
     depends_on:
       mongo: { condition: service_healthy }
       redis: { condition: service_started }
@@ -41,3 +44,4 @@ services:
 volumes:
   mongo-data:
   redis-data:
+  backups-data:

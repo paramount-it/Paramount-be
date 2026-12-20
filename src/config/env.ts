@@ -72,6 +72,12 @@ const schema = z.object({
   SEED_ADMIN_EMAIL: z.string().email().optional().or(z.literal('')),
   SEED_ADMIN_PASSWORD: z.string().optional().default(''),
   SEED_DEMO_PASSWORD: z.string().optional().default(''),
+
+  /** Directory for nightly mongodump archives (relative to the process cwd, or absolute). */
+  BACKUP_DIR: z.string().optional().default('backups'),
+  BACKUP_KEEP_DAYS: z.coerce.number().int().min(1).max(365).default(14),
+  /** Worker dumps MongoDB at midnight IST. Set false to disable the schedule (manual `npm run backup` still works). */
+  BACKUP_ENABLED: bool,
 });
 
 export type Env = Omit<z.infer<typeof schema>, 'REDIS_URL'> & {
@@ -81,6 +87,7 @@ export type Env = Omit<z.infer<typeof schema>, 'REDIS_URL'> & {
   cookieSecure: boolean;
   queueEnabled: boolean;
   showOtpCode: boolean;
+  backupEnabled: boolean;
 };
 
 function redisUrl(e: z.infer<typeof schema>): string {
@@ -113,6 +120,7 @@ function load(): Env {
     cookieSecure: e.COOKIE_SECURE ?? isProd,
     queueEnabled: e.QUEUE_ENABLED ?? e.NODE_ENV !== 'test',
     showOtpCode: !isProd && (e.OTP_SHOW_CODE ?? e.NODE_ENV === 'development'),
+    backupEnabled: e.BACKUP_ENABLED ?? e.NODE_ENV !== 'test',
   };
 }
 
