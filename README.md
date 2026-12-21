@@ -33,7 +33,7 @@ Demo logins: set `SEED_DEMO_PASSWORD` before seeding to create every ERP demo us
 | `npm run build` · `npm start` · `npm run worker` | Production build and processes |
 | `npm run seed` · `npm run seed:prod` | Idempotent seed (dev via tsx / prod from `dist`) |
 | `npm run extract:erp` | Regenerate register field definitions, RBAC defaults and the seed snapshot from `../erp/src` |
-| `npm run backup` | `mongodump` archive into `./backups` (prunes after `BACKUP_KEEP_DAYS`, default 14) |
+| `npm run backup` | `mongodump` archive into `./backups`, plus a private Cloudinary copy when configured (prunes after `BACKUP_KEEP_DAYS`, default 14) |
 | `npm run load:public` | Load test of the public read API (`API_URL`, `CONCURRENCY`, `DURATION`, `P95_BUDGET_MS`) |
 
 ## Layout
@@ -75,11 +75,13 @@ load balancer. `docker compose up -d --build` runs the whole stack on one host.
 6. **Frontends** — build the ERP with `VITE_API_URL=https://api.example.com`; deploy the website with
    `CMS_API_URL`, `NEXT_PUBLIC_API_URL` and `REVALIDATE_SECRET`. Publishing in the CMS calls the website's
    `/api/revalidate`, which expires the `public-content` tag.
-7. **Backups** — schedule `npm run backup` (cron / k8s CronJob) with `BACKUP_DIR` on durable storage and copy
-   archives off-host. Restore: `mongorestore --uri "$MONGO_URI" --gzip --archive=<file> --drop`.
+7. **Backups** — the worker runs `mongodump` every midnight IST into `BACKUP_DIR` and, when Cloudinary is
+   configured, uploads the same archive as a private file under `CLOUDINARY_FOLDER/backups`. Both copies are
+   pruned after `BACKUP_KEEP_DAYS` (default 14). Manual run: `npm run backup` / `npm run backup:prod`.
+   Restore: `mongorestore --uri "$MONGO_URI" --gzip --archive=<file> --drop`.
    Test a restore at least quarterly. Redis holds only sessions, cache and queues — no backup required.
-8. **Scheduled jobs** (worker) — monthly payroll processing on the 7th 06:00 IST, audit-log retention (730 days)
-   daily 02:30, report exports and notifications on demand.
+8. **Scheduled jobs** (worker) — MongoDB dump at midnight IST, monthly payroll processing on the 7th 06:00 IST,
+   audit-log retention (730 days) daily 02:30, report exports and notifications on demand.
 
 ### Release checklist
 
