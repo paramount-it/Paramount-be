@@ -17,11 +17,13 @@ const GeoAddress = mongoose.model('GeoAddress', addressSchema, 'geo_addresses');
 
 export const mapsEnabled = () => Boolean(env.GOOGLE_MAPS_SERVER_KEY);
 
-async function getJson(url: string): Promise<any> {
+const OSM_HEADERS = { 'User-Agent': 'ParamountERP/1.0 (punch-location-search)', Accept: 'application/json' };
+
+async function getJson(url: string, headers?: Record<string, string>): Promise<any> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(url, { signal: ctl.signal });
+    const res = await fetch(url, { signal: ctl.signal, headers });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
   } finally {
@@ -29,40 +31,94 @@ async function getJson(url: string): Promise<any> {
   }
 }
 
-/** Street address for a position (Google Geocoding), cached for a year. Null when unavailable. */
-export async function reverseGeocode(p: LatLng): Promise<string | null> {
-  if (!mapsEnabled() || !Number.isFinite(p?.lat) || !Number.isFinite(p?.lng)) return null;
-  const key = keyOf(p);
-  const hit = await GeoAddress.findById(key).lean();
-  if (hit) return hit.address ?? null;
-  try {
-    const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${key}&language=en&key=${encodeURIComponent(env.GOOGLE_MAPS_SERVER_KEY)}`;
-    const body = await getJson(url);
-    if (body.status !== 'OK' && body.status !== 'ZERO_RESULTS') {
-      logger.warn({ status: body.status }, 'Google geocoding failed');
-      return null;
+function googleFailed(status: string | undefined) {
+  return Boolean(status && status !== 'OK' && status !== 'ZERO_RESULTS');
+}
+
+/** Drop office prefixes and expand U.P. so a free geocoder can still find the locality. */
+function looseQuery(query: string) {
+  return query
+    .replace(/\b(regd\.?|registered)\s*(office|off\.?)\b[:,]*/gi, ' ')
+    .replace(/\bU\.?\s*P\.?\b/gi, 'Uttar Pradesh')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function searchAttempts(query: string) {
+  return [...new Set([query.trim(), looseQuery(query)].filter((q) => q.length >= 3))];
+}
+
+async function osmSearch(query: string): Promise<Array<{ label: string; lat: number; lng: number }>> {
+  const attempts = searchAttempts(query);
+  for (const q of attempts) {
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=in&q=${encodeURIComponent(q)}`;
+      const rows = await getJson(url, OSM_HEADERS);
+      const hits = (Array.isArray(rows) ? rows : [])
+        .map((r: any) => ({ label: String(r.display_name || q), lat: Number(r.lat), lng: Number(r.lon) }))
+        .filter((r: { lat: number; lng: number }) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
+      if (hits.length) return hits;
+    } catch (err) {
+      logger.warn({ err: (err as Error).message }, 'OpenStreetMap place search unavailable');
     }
-    const address: string | null = body.results?.[0]?.formatted_address ?? null;
-    await GeoAddress.updateOne({ _id: key }, { $set: { address, at: new Date() } }, { upsert: true });
-    return address;
+  }
+  return [];
+}
+
+async function osmReverse(p: LatLng): Promise<string | null> {
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${p.lat}&lon=${p.lng}`;
+    const body = await getJson(url, OSM_HEADERS);
+    return typeof body?.display_name === 'string' ? body.display_name : null;
   } catch (err) {
-    logger.warn({ err: (err as Error).message }, 'Google geocoding unavailable');
+    logger.warn({ err: (err as Error).message }, 'OpenStreetMap reverse geocoding unavailable');
     return null;
   }
 }
 
-/** Address / place search for the punch-location picker (Google Geocoding, India-biased). */
-export async function searchPlaces(query: string): Promise<Array<{ label: string; lat: number; lng: number }>> {
+/** Street address for a position (Google Geocoding, then OpenStreetMap), cached for a year. Null when unavailable. */
+export async function reverseGeocode(p: LatLng): Promise<string | null> {
+  if (!Number.isFinite(p?.lat) || !Number.isFinite(p?.lng)) return null;
+  const key = keyOf(p);
+  const hit = await GeoAddress.findById(key).lean();
+  if (hit) return hit.address ?? null;
+  let address: string | null = null;
+  if (mapsEnabled()) {
+    try {
+      const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${key}&language=en&key=${encodeURIComponent(env.GOOGLE_MAPS_SERVER_KEY)}`;
+      const body = await getJson(url);
+      if (googleFailed(body.status)) logger.warn({ status: body.status, error: body.error_message }, 'Google geocoding failed');
+      else address = body.results?.[0]?.formatted_address ?? null;
+    } catch (err) {
+      logger.warn({ err: (err as Error).message }, 'Google geocoding unavailable');
+    }
+  }
+  if (!address) address = await osmReverse(p);
+  if (address) await GeoAddress.updateOne({ _id: key }, { $set: { address, at: new Date() } }, { upsert: true });
+  return address;
+}
+
+async function googleSearch(query: string): Promise<Array<{ label: string; lat: number; lng: number }>> {
   if (!mapsEnabled()) return [];
   try {
     const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(query)}&region=in&components=country:IN&language=en&key=${encodeURIComponent(env.GOOGLE_MAPS_SERVER_KEY)}`;
     const body = await getJson(url);
-    if (body.status !== 'OK') return [];
+    if (body.status !== 'OK') {
+      if (googleFailed(body.status)) logger.warn({ status: body.status, error: body.error_message }, 'Google place search failed');
+      return [];
+    }
     return (body.results ?? []).slice(0, 5).map((r: any) => ({ label: r.formatted_address, lat: r.geometry.location.lat, lng: r.geometry.location.lng }));
   } catch (err) {
     logger.warn({ err: (err as Error).message }, 'Google place search unavailable');
     return [];
   }
+}
+
+/** Address / place search for the punch-location picker (Google Geocoding, then OpenStreetMap). */
+export async function searchPlaces(query: string): Promise<Array<{ label: string; lat: number; lng: number }>> {
+  const google = await googleSearch(query);
+  if (google.length) return google;
+  return osmSearch(query);
 }
 
 const ROADS_CHUNK = 100;
