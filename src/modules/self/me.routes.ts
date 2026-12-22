@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { validate } from '../../core/middleware/validate.js';
 import { rateLimit } from '../../core/middleware/rateLimit.js';
@@ -20,6 +20,7 @@ import * as punches from '../hr/punches/punch.service.js';
 import { myPayslips } from '../hr/payroll/payroll.service.js';
 import { GRIEVANCE_CATEGORIES, grievancesRegister } from '../hr/grievances/grievances.register.js';
 import { notify } from '../notifications/notification.service.js';
+import { cancelAccountDeletion, getDeletionStatus, requestAccountDeletion } from './accountDeletion.service.js';
 
 /** Self-service endpoints for the signed-in employee. No module permission needed — always scoped to "me". */
 export const meRouter = Router();
@@ -35,6 +36,29 @@ async function myEmployee(req: Parameters<typeof ctxOf>[0]) {
   if (!emp) throw ApiError.notFound('Your login is not linked to an employee record');
   return emp;
 }
+
+const requireMobileApp: RequestHandler = (req, _res, next) => {
+  if (req.get('x-client') !== 'mobile') return next(ApiError.forbidden('Account deletion is available in the employee app only'));
+  next();
+};
+
+meRouter.get('/account/deletion', requireMobileApp, async (req, res) => {
+  ok(res, await getDeletionStatus(ctxOf(req)));
+});
+
+meRouter.post(
+  '/account/deletion',
+  requireMobileApp,
+  rateLimit({ name: 'account-deletion', windowSec: 900, max: 5, key: (r) => r.user!.id }),
+  validate({ body: z.object({ password: z.string().min(1).max(200) }) }),
+  async (req, res) => {
+    ok(res, await requestAccountDeletion(req.body.password, ctxOf(req)));
+  },
+);
+
+meRouter.post('/account/deletion/cancel', requireMobileApp, async (req, res) => {
+  ok(res, await cancelAccountDeletion(ctxOf(req)));
+});
 
 meRouter.get('/employee', async (req, res) => {
   const emp = await myEmployee(req);

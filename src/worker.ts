@@ -10,6 +10,7 @@ import { exportReport, type ExportJob } from './modules/dashboard/reportExport.j
 import { AuditLog } from './modules/audit/audit.model.js';
 import { addMonths, nowIst } from './modules/hr/time.js';
 import { runMongoBackup } from './core/backup/mongoBackup.js';
+import { finalizeDueAccountDeletions } from './modules/self/accountDeletion.service.js';
 import { env } from './config/env.js';
 
 const AUDIT_RETENTION_DAYS = 730;
@@ -31,6 +32,7 @@ const processors: Record<string, (job: Job) => Promise<unknown>> = {
       if (!env.backupEnabled) return { skipped: true };
       return runMongoBackup();
     }
+    if (job.name === 'account-deletion') return finalizeDueAccountDeletions();
     throw new Error(`Unknown maintenance job ${job.name}`);
   },
 };
@@ -53,6 +55,7 @@ async function main() {
   // Repeatable jobs (IST): payroll processing on the 7th at 06:00, audit retention nightly, Mongo dump at midnight.
   await getQueue('payroll').upsertJobScheduler('monthly-process', { pattern: '0 6 7 * *', tz: 'Asia/Kolkata' }, { name: 'monthly-process' });
   await getQueue('maintenance').upsertJobScheduler('audit-retention', { pattern: '30 2 * * *', tz: 'Asia/Kolkata' }, { name: 'audit-retention' });
+  await getQueue('maintenance').upsertJobScheduler('account-deletion', { pattern: '15 * * * *', tz: 'Asia/Kolkata' }, { name: 'account-deletion' });
   if (env.backupEnabled) {
     await getQueue('maintenance').upsertJobScheduler('mongo-backup', { pattern: '0 0 * * *', tz: 'Asia/Kolkata' }, { name: 'mongo-backup' });
   } else {

@@ -18,6 +18,11 @@ export async function loadAuthUser(id: string): Promise<AuthUser | null> {
   if (hit) return JSON.parse(hit) as AuthUser;
   const u = await User.findOne({ code: id, deletedAt: null }).lean();
   if (!u) return null;
+  if (u.deletionDueAt && u.deletionDueAt <= new Date()) {
+    const { closeIfDeletionDue } = await import('../../modules/self/accountDeletion.service.js');
+    await closeIfDeletionDue(u);
+    return null;
+  }
   const scope = await assignedSites(u.sites ?? [], u.employeeId);
   const state: AuthUser = {
     id: u.code, email: u.email, name: u.name, role: u.role, employeeId: u.employeeId, employeeName: u.employeeName,

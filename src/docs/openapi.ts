@@ -65,6 +65,21 @@ export function buildOpenApi() {
   registry.registerPath({ method: 'get', path: '/api/v1/erp/maps/config', tags: tag, security, responses: { 200: { description: '{ browserKey, addresses, intervalSec }' } } });
   registry.registerPath({ method: 'get', path: '/api/v1/erp/maps/address', tags: tag, security, request: { query: z.object({ lat: z.number(), lng: z.number() }) }, responses: { 200: { description: '{ address } (cached Google reverse geocode)' }, 403: error } });
   registry.registerPath({ method: 'get', path: '/api/v1/auth/me', tags: ['Auth'], security, responses: { 200: { description: 'Profile + permissions' } } });
+  registry.registerPath({
+    method: 'get', path: '/api/v1/erp/me/account/deletion', tags: ['App account deletion'], security,
+    request: { headers: mobileHeader },
+    responses: { 200: { description: '{ pending, graceDays, requestedAt, deleteAt }' }, 403: error },
+  });
+  registry.registerPath({
+    method: 'post', path: '/api/v1/erp/me/account/deletion', tags: ['App account deletion'], security,
+    request: { headers: mobileHeader, body: json(z.object({ password: z.string() })) },
+    responses: { 200: { description: 'Deletion scheduled. Login stays open for 7 days so the employee can cancel.' }, 400: error, 403: error },
+  });
+  registry.registerPath({
+    method: 'post', path: '/api/v1/erp/me/account/deletion/cancel', tags: ['App account deletion'], security,
+    request: { headers: mobileHeader },
+    responses: { 200: { description: 'Pending deletion cancelled' }, 403: error },
+  });
   registry.registerPath({ method: 'get', path: '/api/v1/public/content', tags: ['Public'], responses: { 200: { description: 'Published website content' } } });
   registry.registerPath({ method: 'post', path: '/api/v1/public/enquiries', tags: ['Public'], responses: { 201: { description: 'Enquiry received' }, 400: error, 429: error } });
 

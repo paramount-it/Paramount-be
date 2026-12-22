@@ -45,7 +45,7 @@ export function createApp(): Express {
       origin: (origin, cb) => cb(null, !origin || env.CORS_ORIGINS.includes(origin)),
       credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'Idempotency-Key'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Client', 'Idempotency-Key'],
       exposedHeaders: ['X-Request-Id', 'RateLimit-Limit', 'RateLimit-Remaining', 'Retry-After', 'Content-Disposition'],
       maxAge: 600,
     }),

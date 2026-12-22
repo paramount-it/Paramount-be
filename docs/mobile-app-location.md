@@ -18,6 +18,18 @@ instead of a cookie; keep it in secure storage (Keychain / EncryptedSharedPrefer
 
 All other calls: `Authorization: Bearer <accessToken>`. On `401`, refresh once and retry.
 
+## 1a. Delete account (app only)
+
+Send `Authorization` and `X-Client: mobile`. The ERP website cannot call these endpoints.
+
+| Call | Body | Result |
+|---|---|---|
+| `GET /erp/me/account/deletion` | — | `{ pending, graceDays, requestedAt, deleteAt }` |
+| `POST /erp/me/account/deletion` | `{ password }` | schedules deletion 7 days later |
+| `POST /erp/me/account/deletion/cancel` | — | cancels a pending deletion |
+
+During the 7 days the employee can still sign in and cancel. After `deleteAt`, login returns `403 ACCOUNT_DELETED` and the employee record is marked inactive. Attendance, payroll and statutory records are kept for company obligations.
+
 ## 2. Punch in / out (every employee, tracking on or off)
 
 Get a fresh GPS fix (high accuracy, ~15 s timeout) before calling. If there is no fix, send

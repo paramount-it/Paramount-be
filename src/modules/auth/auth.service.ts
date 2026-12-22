@@ -10,6 +10,7 @@ import { getPermissions, SUPER_ADMIN } from '../rbac/rbac.service.js';
 import { recordAudit } from '../audit/audit.service.js';
 import type { AuthUser } from './auth.types.js';
 import { otpRequired, startOtp } from './otp.service.js';
+import { closeIfDeletionDue } from '../self/accountDeletion.service.js';
 
 const MAX_FAILED = 5;
 const LOCK_MINUTES = 15;
@@ -71,6 +72,7 @@ export async function login(email: string, password: string, ip: string): Promis
     await user.save();
     throw invalid;
   }
+  if (await closeIfDeletionDue(user)) throw new ApiError(403, 'ACCOUNT_DELETED', 'This account has been deleted.');
   if (user.status !== 'Active') throw new ApiError(403, 'ACCOUNT_DISABLED', 'This account is disabled. Contact your administrator.');
   user.failedLogins = 0;
   user.lockUntil = null;
@@ -105,6 +107,7 @@ export async function refresh(token: string) {
   await redis.multi().del(rtKey(hash)).set(usedKey(hash), JSON.parse(raw).uid, 'EX', refreshTtlSec()).exec();
   const rec = JSON.parse(raw) as RefreshRecord;
   const user = await User.findOne({ code: rec.uid, deletedAt: null });
+  if (user && await closeIfDeletionDue(user)) throw new ApiError(403, 'ACCOUNT_DELETED', 'This account has been deleted.');
   if (!user || user.status !== 'Active' || user.tokenVersion !== rec.tv) throw new ApiError(401, 'REFRESH_INVALID', 'Session expired, please sign in again');
   const tokens = await issueTokens(user, rec.fam);
   return { tokens, user: { ...(await profileOf(user)), mustChangePassword: user.mustChangePassword } };
