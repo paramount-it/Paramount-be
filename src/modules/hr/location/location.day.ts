@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { env } from '../../../config/env.js';
+import { escapeRegex } from '../../../core/http/zod.js';
 import { Punch } from '../punches/punch.model.js';
 import { resolvePunchAddresses } from '../punches/punch.service.js';
 import { LocationPing, PING_TTL_DAYS, pingsOn } from './location.service.js';
@@ -34,6 +35,14 @@ const daySchema = new mongoose.Schema(
 );
 daySchema.index({ at: 1 }, { expireAfterSeconds: PING_TTL_DAYS * 86400 });
 const LocationDay = mongoose.model('LocationDay', daySchema, 'location_days');
+
+/** Removes an employee's route tracking: raw pings and the day routes computed from them. */
+export async function eraseLocationHistory(employeeId: string) {
+  await Promise.all([
+    LocationPing.deleteMany({ employeeId }),
+    LocationDay.deleteMany({ _id: { $regex: `^${escapeRegex(employeeId)}\\|` } }),
+  ]);
+}
 
 export function detectStops(pings: Ping[]): Omit<Stop, 'address'>[] {
   const stops: Omit<Stop, 'address'>[] = [];

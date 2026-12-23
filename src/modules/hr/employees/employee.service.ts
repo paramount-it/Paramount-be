@@ -87,7 +87,14 @@ export async function listEmployees(q: Doc & { page: number; limit: number }, ct
     ? await User.find({ code: { $in: userIds } }, { code: 1, email: 1, role: 1, status: 1, mustChangePassword: 1, passwordChangedAt: 1, lastLoginAt: 1 }).lean()
     : [];
   const byCode = new Map(users.map((u) => [u.code, u]));
-  return { items: items.map((d) => ({ ...presentEmployee(d, reveal)!, ...loginSummary(d.userId ? byCode.get(d.userId) : undefined) })), total };
+  const accounts = await appAccounts(items.map((d) => d.code));
+  return { items: items.map((d) => ({ ...presentEmployee(d, reveal)!, ...loginSummary(d.userId ? byCode.get(d.userId) : undefined), ...accounts.get(d.code) })), total };
+}
+
+/** Whether each employee has an account that can be deleted, and when a pending deletion takes effect. */
+async function appAccounts(codes: string[]) {
+  const users = await User.find({ employeeId: { $in: codes }, deletedAt: null }, { employeeId: 1, deletionDueAt: 1 }).lean();
+  return new Map(users.map((u) => [u.employeeId!, { hasAccount: true, accountDeletionDueAt: u.deletionDueAt ?? null }]));
 }
 
 /** Flat login fields the ERP employee screens render (badge, username, first-login state). */
@@ -115,6 +122,7 @@ export async function getEmployee(code: string, ctx: Ctx) {
   return {
     ...presentEmployee(doc, await can(ctx.user, 'employees', 'edit')),
     ...loginSummary(user ?? undefined),
+    ...(await appAccounts([code])).get(code),
     login: user ? { userId: doc.userId, username: user.email, role: user.role, status: user.status, lastLoginAt: user.lastLoginAt, mustChangePassword: user.mustChangePassword, passwordSetOn: user.passwordChangedAt } : null,
   };
 }

@@ -80,13 +80,14 @@ async function storeBackupOffsite(file: string, bytes: number, keepDays: number)
     logger.warn('Cloudinary is not configured — MongoDB backup kept on disk only');
     return undefined;
   }
-  const publicId = await uploadBackup(file, bytes);
-  logger.info({ publicId, mb: Number((bytes / 1024 / 1024).toFixed(2)) }, 'MongoDB backup uploaded to Cloudinary');
+  // Prune first, so old copies still expire when tonight's upload fails.
   try {
     await pruneCloudBackups(keepDays);
   } catch (err) {
     logger.warn({ err }, 'Cloudinary backup prune failed');
   }
+  const publicId = await uploadBackup(file, bytes);
+  logger.info({ publicId, mb: Number((bytes / 1024 / 1024).toFixed(2)) }, 'MongoDB backup uploaded to Cloudinary');
   return publicId;
 }
 
@@ -107,14 +108,6 @@ export async function runMongoBackup(): Promise<BackupResult> {
   const bytes = statSync(file).size;
   logger.info({ file, mb: Number((bytes / 1024 / 1024).toFixed(2)) }, 'MongoDB backup written');
 
-  let cloudinaryPublicId: string | undefined;
-  try {
-    cloudinaryPublicId = await storeBackupOffsite(file, bytes, keepDays);
-  } catch (err) {
-    logger.error({ err, file }, 'MongoDB backup Cloudinary upload failed');
-    throw new Error('MongoDB backup was written locally, but the Cloudinary upload failed');
-  }
-
   const cutoff = Date.now() - keepDays * 86_400_000;
   const pruned: string[] = [];
   for (const name of readdirSync(dir)) {
@@ -125,6 +118,14 @@ export async function runMongoBackup(): Promise<BackupResult> {
       pruned.push(name);
       logger.info({ name }, 'Pruned old MongoDB backup');
     }
+  }
+
+  let cloudinaryPublicId: string | undefined;
+  try {
+    cloudinaryPublicId = await storeBackupOffsite(file, bytes, keepDays);
+  } catch (err) {
+    logger.error({ err, file }, 'MongoDB backup Cloudinary upload failed');
+    throw new Error('MongoDB backup was written locally, but the Cloudinary upload failed');
   }
   return { file, bytes, pruned, cloudinaryPublicId };
 }

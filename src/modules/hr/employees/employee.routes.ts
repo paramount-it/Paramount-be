@@ -13,6 +13,7 @@ import { pingsOn } from '../location/location.service.js';
 import { locationDay, trackedDates } from '../location/location.day.js';
 import { punchHistory, reviewPunch } from '../punches/punch.service.js';
 import { balanceSummary } from '../leave/leave.register.js';
+import { cancelEmployeeAccountDeletion, requestEmployeeAccountDeletion } from '../../self/accountDeletion.service.js';
 import { employeeCreate, employeeUpdate } from './employee.schema.js';
 import * as svc from './employee.service.js';
 
@@ -47,6 +48,17 @@ employeesRouter.patch('/:id', authorize('employees', 'edit'), validate({ params:
 employeesRouter.delete('/:id', authorize('employees', 'delete'), validate({ params: idParam }), async (req, res) => {
   await svc.deleteEmployee(req.valid.params.id, ctxOf(req));
   noContent(res);
+});
+
+/** For deletion requests received by email. */
+employeesRouter.post('/:id/account-deletion', authorize('employees', 'delete'), validate({ params: idParam }), async (req, res) => {
+  const emp = await svc.getEmployeeDoc(req.valid.params.id, ctxOf(req));
+  ok(res, await requestEmployeeAccountDeletion(emp.code, ctxOf(req)));
+});
+
+employeesRouter.delete('/:id/account-deletion', authorize('employees', 'delete'), validate({ params: idParam }), async (req, res) => {
+  const emp = await svc.getEmployeeDoc(req.valid.params.id, ctxOf(req));
+  ok(res, await cancelEmployeeAccountDeletion(emp.code, ctxOf(req)));
 });
 
 employeesRouter.put('/:id/tracking', authorize('employees', 'edit'), validate({ params: idParam, body: z.object({ on: z.boolean() }) }), async (req, res) => {

@@ -21,6 +21,8 @@ export interface UserDoc {
   /** App account-deletion request. Login stays open until deletionDueAt so the employee can cancel. */
   deletionRequestedAt?: Date | null;
   deletionDueAt?: Date | null;
+  /** Set once a deleted app account's personal data has been removed. */
+  dataErasedAt?: Date | null;
   deletedAt?: Date | null;
   createdBy?: string;
   updatedBy?: string;
@@ -44,6 +46,7 @@ const userSchema = new mongoose.Schema<UserDoc>({
   lastLoginIp: String,
   deletionRequestedAt: { type: Date, default: null },
   deletionDueAt: { type: Date, default: null },
+  dataErasedAt: { type: Date, default: null },
 });
 userSchema.index({ deletionDueAt: 1 }, { partialFilterExpression: { deletionDueAt: { $type: 'date' } } });
 userSchema.plugin(basePlugin);

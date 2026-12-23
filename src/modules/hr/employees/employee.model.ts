@@ -49,6 +49,8 @@ const employeeSchema = new mongoose.Schema(
     punchLocation: { type: new mongoose.Schema({ lat: Number, lng: Number, label: String }, { _id: false }), default: null },
     punchRadius: { type: Number, default: 150 },
     userId: { type: String, index: true },
+    /** Set when the employee's app account was deleted on request; their phone and email were removed then. */
+    appAccountDeletedAt: Date,
   },
   { minimize: false },
 );
